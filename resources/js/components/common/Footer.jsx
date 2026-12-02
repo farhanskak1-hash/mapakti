@@ -37,12 +37,14 @@ export const Footer = () => {
           <div className="space-y-4 md:col-span-1">
             <Logo size="md" lightText={true} />
             <p className="text-xs text-slate-400 leading-relaxed">
-              {settings.footerDescription ||
+              {settings.footerDescription ??
                 'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.'}
             </p>
-            <div className="text-[11px] text-[#F5C400] font-semibold italic">
-              "{settings.tagline}"
-            </div>
+            {settings.tagline && (
+              <div className="text-[11px] text-[#F5C400] font-semibold italic">
+                "{settings.tagline}"
+              </div>
+            )}
             {/* Social Links */}
             <div className="flex items-center gap-3 pt-2">
               <a

@@ -40,7 +40,9 @@ const buildSeoForm = (settings) => ({
   brandBadge: settings?.brandBadge ?? 'UPS TEGAL',
   brandSubtitle: settings?.brandSubtitle ?? 'Mahasiswa Pencinta Alam',
   logoUrl: settings?.logoUrl || '/images/logo-mapakti.png',
-  tagline: settings?.tagline || 'Lestari Alamku, Jaya MAPAKTI-ku',
+  tagline:
+    settings?.tagline ??
+    'Lestari Alamku, Jaya MAPAKTI-ku — Eksplorasi, Konservasi, dan Persaudaraan Rimba',
   footerDescription:
     settings?.footerDescription ??
     'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.',

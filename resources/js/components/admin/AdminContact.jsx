@@ -9,7 +9,8 @@ import {
   Save,
   CheckCircle2,
   Info,
-  ExternalLink
+  ExternalLink,
+  Sparkles
 } from 'lucide-react';
 import { Instagram, Youtube, Facebook, TikTok } from '../common/SocialIcons';
 
@@ -19,6 +20,12 @@ const buildContactForm = (settings) => ({
   whatsappNumber: settings.whatsappNumber || '',
   email: settings.email || '',
   operationalHours: settings.operationalHours || 'Senin - Sabtu: 10:00 - 21:00 WIB',
+  footerDescription:
+    settings.footerDescription ??
+    'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.',
+  tagline:
+    settings.tagline ??
+    'Lestari Alamku, Jaya MAPAKTI-ku — Eksplorasi, Konservasi, dan Persaudaraan Rimba',
   socialMedia: {
     instagram: settings.socialMedia?.instagram || 'https://instagram.com/mapakti_upstegal',
     youtube: settings.socialMedia?.youtube || 'https://youtube.com/@mapakti_official',
@@ -251,6 +258,42 @@ export const AdminContact = () => {
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#F5C400]"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Teks Deskripsi & Tagline Footer */}
+        <div className="p-6 rounded-3xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="flex items-center gap-2 text-[#F5C400] text-xs font-bold uppercase tracking-wider border-b border-slate-800 pb-3">
+            <Sparkles className="w-4 h-4" /> Deskripsi & Tagline Footer
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Deskripsi Identitas Footer
+            </label>
+            <textarea
+              rows={3}
+              value={formData.footerDescription}
+              onChange={(e) => setFormData({ ...formData, footerDescription: e.target.value })}
+              placeholder="Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI)..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-2xl p-3.5 text-xs text-white focus:outline-none focus:border-[#F5C400]"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Tampil di kolom kiri footer tepat di bawah logo.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Semboyan / Motto / Tagline Kuning Footer
+            </label>
+            <input
+              type="text"
+              value={formData.tagline}
+              onChange={(e) => setFormData({ ...formData, tagline: e.target.value })}
+              placeholder="Lestari Alamku, Jaya MAPAKTI-ku — Eksplorasi, Konservasi, dan Persaudaraan Rimba"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#F5C400]"
+            />
           </div>
         </div>
 
