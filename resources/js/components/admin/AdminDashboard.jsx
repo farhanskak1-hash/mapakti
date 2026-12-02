@@ -1,5 +1,6 @@
 import React from 'react';
 import { useData } from '../../context/DataContext';
+import { sanitizeExternalUrl } from '../../utils/sanitize';
 import {
   Users,
   UserPlus,
@@ -186,7 +187,7 @@ export const AdminDashboard = () => {
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400">Tautan Formulir:</span>
                 <a
-                  href={settings.registrationGformUrl || 'https://forms.gle/'}
+                  href={sanitizeExternalUrl(settings.registrationGformUrl, 'https://forms.gle/')}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-xs text-[#F5C400] hover:underline flex items-center gap-1 font-bold"

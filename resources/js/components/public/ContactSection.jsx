@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { Instagram, Youtube, Facebook, TikTok } from '../common/SocialIcons';
+import { sanitizeEmail, sanitizeExternalUrl, sanitizePhoneDigits } from '../../utils/sanitize';
 import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
 
 export const ContactSection = () => {
@@ -62,7 +63,7 @@ export const ContactSection = () => {
                 </div>
                 <div>
                   <div className="font-bold text-white mb-0.5">Hotline / WhatsApp:</div>
-                  <a href={`https://wa.me/${settings.whatsappNumber}`} target="_blank" rel="noreferrer" className="text-[#F5C400] hover:underline font-mono text-xs">
+                  <a href={`https://wa.me/${sanitizePhoneDigits(settings.whatsappNumber)}`} target="_blank" rel="noopener noreferrer" className="text-[#F5C400] hover:underline font-mono text-xs">
                     {settings.phone}
                   </a>
                 </div>
@@ -74,7 +75,7 @@ export const ContactSection = () => {
                 </div>
                 <div>
                   <div className="font-bold text-white mb-0.5">Surat Elektronik:</div>
-                  <a href={`mailto:${settings.email}`} className="text-slate-300 hover:text-[#F5C400] font-mono text-xs">
+                  <a href={sanitizeEmail(settings.email) ? `mailto:${sanitizeEmail(settings.email)}` : '#'} className="text-slate-300 hover:text-[#F5C400] font-mono text-xs">
                     {settings.email}
                   </a>
                 </div>
@@ -96,27 +97,27 @@ export const ContactSection = () => {
               <h4 className="text-xs font-bold text-white uppercase tracking-wider mb-3">Media Sosial Resmi</h4>
               <div className="flex flex-wrap items-center gap-2.5">
                 <a
-                  href={settings.socialMedia?.instagram || 'https://instagram.com'}
+                  href={sanitizeExternalUrl(settings.socialMedia?.instagram, 'https://instagram.com')}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-[#F5C400] hover:border-[#F5C400]/40 transition-colors flex items-center gap-2 text-xs font-semibold"
                 >
                   <Instagram className="w-4 h-4" />
                   <span>Instagram</span>
                 </a>
                 <a
-                  href={settings.socialMedia?.youtube || 'https://youtube.com'}
+                  href={sanitizeExternalUrl(settings.socialMedia?.youtube, 'https://youtube.com')}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-red-400 hover:border-red-400/40 transition-colors flex items-center gap-2 text-xs font-semibold"
                 >
                   <Youtube className="w-4 h-4" />
                   <span>YouTube</span>
                 </a>
                 <a
-                  href={settings.socialMedia?.tiktok || 'https://tiktok.com'}
+                  href={sanitizeExternalUrl(settings.socialMedia?.tiktok, 'https://tiktok.com')}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-pink-400 hover:border-pink-400/40 transition-colors flex items-center gap-2 text-xs font-semibold"
                 >
                   <TikTok className="w-4 h-4" />

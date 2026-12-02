@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
+import { sanitizeExternalUrl } from '../../utils/sanitize';
 import {
   UserPlus,
   ExternalLink,
@@ -21,7 +22,7 @@ export const RegistrationSection = () => {
   const [copied, setCopied] = useState(false);
 
   const isOpen = settings.registrationIsOpen !== false;
-  const gformUrl = settings.registrationGformUrl || 'https://forms.gle/';
+  const gformUrl = sanitizeExternalUrl(settings.registrationGformUrl, 'https://forms.gle/');
 
   const contactPersons = (settings.registrationContactPersons && settings.registrationContactPersons.length > 0)
     ? settings.registrationContactPersons

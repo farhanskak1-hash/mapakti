@@ -9,15 +9,25 @@ export const AdminLoginModal = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!showLoginModal) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    const success = loginAdmin(email, password);
-    if (!success) {
-      setErrorMsg('Email atau kata sandi tidak sesuai. Silakan periksa kembali.');
+    setIsSubmitting(true);
+    try {
+      const result = await loginAdmin(email, password);
+      const ok = typeof result === 'boolean' ? result : result?.success;
+      if (!ok) {
+        setErrorMsg(
+          (typeof result === 'object' && result?.message) ||
+            'Email atau kata sandi tidak sesuai. Silakan periksa kembali.'
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -101,10 +111,11 @@ export const AdminLoginModal = () => {
           {/* Submit */}
           <button
             type="submit"
-            className="w-full py-3 px-4 rounded-xl bg-[#F5C400] hover:bg-[#e6b800] text-[#102A56] font-bold text-sm shadow-lg shadow-[#F5C400]/20 transition-all flex items-center justify-center gap-2 transform active:scale-95"
+            disabled={isSubmitting}
+            className="w-full py-3 px-4 rounded-xl bg-[#F5C400] hover:bg-[#e6b800] text-[#102A56] font-bold text-sm shadow-lg shadow-[#F5C400]/20 transition-all flex items-center justify-center gap-2 transform active:scale-95 disabled:opacity-60"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>Masuk ke Panel Administrator</span>
+            <span>{isSubmitting ? 'Memverifikasi...' : 'Masuk ke Panel Administrator'}</span>
           </button>
         </form>
       </div>

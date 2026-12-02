@@ -3,6 +3,7 @@ import { useData } from '../../context/DataContext';
 import { initialMembers } from '../../data/initialData';
 import { ImageUploadInput } from '../common/ImageUploadInput';
 import { sortGenerations } from '../../utils/romanNumerals';
+import { sanitizeImageUrl, sanitizeSpreadsheetCell } from '../../utils/sanitize';
 import * as XLSX from 'xlsx';
 import {
   Users,
@@ -329,18 +330,18 @@ export const AdminMembers = () => {
 
     const exportRows = members.map((m, idx) => ({
       'No': idx + 1,
-      'Nama Lengkap': m.name,
-      'NIA': m.nia,
-      'Angkatan': m.generation || '',
+      'Nama Lengkap': sanitizeSpreadsheetCell(m.name),
+      'NIA': sanitizeSpreadsheetCell(m.nia),
+      'Angkatan': sanitizeSpreadsheetCell(m.generation || ''),
       'Tahun Masuk': m.joinYear || '',
-      'Fakultas': m.faculty || '',
-      'Status Keanggotaan': m.membershipStatus,
-      'Divisi Spesialisasi': m.specializationDivision,
-      'Nomor HP / WA': m.phone || '',
-      'Email': m.email || '',
-      'Prestasi / Rekam Jejak': m.achievements || '',
+      'Fakultas': sanitizeSpreadsheetCell(m.faculty || ''),
+      'Status Keanggotaan': sanitizeSpreadsheetCell(m.membershipStatus),
+      'Divisi Spesialisasi': sanitizeSpreadsheetCell(m.specializationDivision),
+      'Nomor HP / WA': sanitizeSpreadsheetCell(m.phone || ''),
+      'Email': sanitizeSpreadsheetCell(m.email || ''),
+      'Prestasi / Rekam Jejak': sanitizeSpreadsheetCell(m.achievements || ''),
       'Status Publikasi': m.isPublished ? 'Publik' : 'Privat',
-      'URL Foto Profil': m.photoUrl || ''
+      'URL Foto Profil': sanitizeSpreadsheetCell(m.photoUrl || '')
     }));
 
     const ws = XLSX.utils.json_to_sheet(exportRows);
@@ -359,6 +360,16 @@ export const AdminMembers = () => {
   const handleFileSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name || '')) {
+      setImportErrors(['Format berkas tidak valid. Harap unggah file Excel (.xlsx, .xls, atau .csv).']);
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setImportErrors(['Ukuran berkas Excel melebihi batas aman 5 MB.']);
+      return;
+    }
 
     setImportFile(file);
     setIsParsing(true);
@@ -383,14 +394,24 @@ export const AdminMembers = () => {
           return;
         }
 
+        if (rawRows.length > 2000) {
+          setImportErrors(['Jumlah baris melebihi batas maksimal 2.000 data per impor.']);
+          setIsParsing(false);
+          return;
+        }
+
         const validParsed = [];
         const errors = [];
 
         rawRows.forEach((row, index) => {
-          // Normalize column keys (case-insensitive & trimmed)
-          const normalized = {};
+          // Normalize column keys safely using null-prototype object to block prototype pollution
+          const normalized = Object.create(null);
           Object.keys(row).forEach((key) => {
-            normalized[key.trim().toLowerCase()] = String(row[key]).trim();
+            const cleanKey = key.trim().toLowerCase();
+            if (cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') {
+              return;
+            }
+            normalized[cleanKey] = String(row[key]).trim();
           });
 
           // Extract fields flexibly
@@ -483,13 +504,15 @@ export const AdminMembers = () => {
             normalized['achievements'] ||
             '';
 
-          const photoUrl =
+          const photoUrl = sanitizeImageUrl(
             normalized['url foto profil'] ||
-            normalized['foto url'] ||
-            normalized['url foto'] ||
-            normalized['photo url'] ||
-            normalized['foto'] ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
+              normalized['foto url'] ||
+              normalized['url foto'] ||
+              normalized['photo url'] ||
+              normalized['foto'] ||
+              '',
+            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
+          ) || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
 
           const rawPublic = (
             normalized['publikasikan ke web'] ||

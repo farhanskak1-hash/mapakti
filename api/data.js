@@ -1,4 +1,13 @@
 import { getPool } from './db.js';
+import {
+  ALLOWED_COLLECTION_KEYS,
+  applySecurityHeaders,
+  getOrInitAdminCredentials,
+  isSameOriginMutation,
+  sanitizeCollectionForResponse,
+  stripPrototypeKeys,
+  verifyAdminSession
+} from './_lib/security.js';
 
 let tablesInitialized = false;
 
@@ -39,19 +48,7 @@ async function ensureTables(pool) {
 }
 
 export default async function handler(req, res) {
-  // Disable HTTP & CDN caching so admin updates are always served immediately
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-
-  // Set CORS headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Cache-Control, Pragma'
-  );
+  applySecurityHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -72,14 +69,19 @@ export default async function handler(req, res) {
     await ensureTables(pool);
   } catch (dbInitErr) {
     console.error('Database connection failed:', dbInitErr.message);
-    return res.status(200).json({ ok: false, message: 'Database connection failed: ' + dbInitErr.message });
+    return res.status(200).json({ ok: false, message: 'Database connection failed' });
   }
 
   try {
     if (req.method === 'GET') {
+      const session = await verifyAdminSession(req, pool);
+      const isAdmin = Boolean(session);
       const { key } = req.query || {};
 
       if (key) {
+        if (!ALLOWED_COLLECTION_KEYS.has(String(key))) {
+          return res.status(400).json({ ok: false, message: 'Invalid collection key' });
+        }
         const [rows] = await pool.execute(
           'SELECT data_json, updated_at FROM mapakti_collections WHERE collection_key = ?',
           [key]
@@ -87,21 +89,24 @@ export default async function handler(req, res) {
         if (rows.length === 0) {
           return res.status(404).json({ ok: false, message: `Key ${key} not found` });
         }
+        const parsed = JSON.parse(rows[0].data_json);
         return res.status(200).json({
           ok: true,
           key,
-          data: JSON.parse(rows[0].data_json),
+          data: sanitizeCollectionForResponse(key, parsed, { isAdmin }),
           updatedAt: rows[0].updated_at
         });
       }
 
-      // Fetch all collections
+      // Fetch whitelisted collections only (never expose internal _* keys)
       const [rows] = await pool.execute('SELECT collection_key, data_json, updated_at FROM mapakti_collections');
       const allData = {};
       const timestamps = {};
       for (const row of rows) {
+        if (!ALLOWED_COLLECTION_KEYS.has(row.collection_key)) continue;
         try {
-          allData[row.collection_key] = JSON.parse(row.data_json);
+          const parsed = JSON.parse(row.data_json);
+          allData[row.collection_key] = sanitizeCollectionForResponse(row.collection_key, parsed, { isAdmin });
           timestamps[row.collection_key] = row.updated_at ? new Date(row.updated_at).getTime() : Date.now();
         } catch (e) {
           allData[row.collection_key] = null;
@@ -110,33 +115,140 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         ok: true,
+        isAdmin,
         data: allData,
         timestamps,
         serverTime: Date.now(),
-        count: rows.length
+        count: Object.keys(allData).length
       });
     }
 
     if (req.method === 'POST') {
+      if (!isSameOriginMutation(req)) {
+        return res.status(403).json({ ok: false, message: 'Forbidden cross-origin request' });
+      }
+
       let body = req.body;
       if (typeof body === 'string') {
         try {
           body = JSON.parse(body);
-        } catch (e) {}
+        } catch (e) {
+          body = {};
+        }
       }
 
-      const { key, data, updates } = body || {};
+      body = stripPrototypeKeys(body || {});
+
+      // Dedicated strictly-validated public endpoint action for activity registration
+      if (body.action === 'public_activity_register') {
+        const activityId = String(body.activityId || '').trim();
+        const participant = body.participant || {};
+        const participantName = String(participant.participantName || '').trim().slice(0, 120);
+        const identityNumber = String(participant.identityNumber || '').trim().slice(0, 80);
+        const institution = String(participant.institution || '').trim().slice(0, 150);
+        const phone = String(participant.phone || '').trim().slice(0, 40);
+        const email = String(participant.email || '').trim().slice(0, 150);
+
+        if (!activityId || !participantName || !phone) {
+          return res.status(400).json({ ok: false, message: 'Data pendaftaran kegiatan tidak lengkap.' });
+        }
+
+        const [actRows] = await pool.execute(
+          'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
+          ['activities']
+        );
+        const activities = actRows.length > 0 ? JSON.parse(actRows[0].data_json) : [];
+        const targetIndex = Array.isArray(activities) ? activities.findIndex((a) => a && a.id === activityId) : -1;
+        if (targetIndex === -1 || !activities[targetIndex].isRegistrationOpen) {
+          return res.status(400).json({ ok: false, message: 'Pendaftaran kegiatan tidak tersedia atau telah ditutup.' });
+        }
+
+        const targetActivity = activities[targetIndex];
+        const newReg = {
+          id: `act-reg-${Date.now()}`,
+          activityId,
+          activityName: targetActivity.name,
+          participantName,
+          identityNumber,
+          institution,
+          phone,
+          email,
+          registeredAt: new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }),
+          attendanceStatus: 'Belum Hadir'
+        };
+
+        const [regRows] = await pool.execute(
+          'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
+          ['act_regs']
+        );
+        const existingRegs = regRows.length > 0 ? JSON.parse(regRows[0].data_json) : [];
+        const nextRegs = [newReg, ...(Array.isArray(existingRegs) ? existingRegs : [])];
+
+        activities[targetIndex] = {
+          ...targetActivity,
+          registeredCount: (targetActivity.registeredCount || 0) + 1
+        };
+
+        await pool.execute(
+          `INSERT INTO mapakti_collections (collection_key, data_json)
+           VALUES (?, ?)
+           ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), updated_at = CURRENT_TIMESTAMP`,
+          ['act_regs', JSON.stringify(nextRegs)]
+        );
+        await pool.execute(
+          `INSERT INTO mapakti_collections (collection_key, data_json)
+           VALUES (?, ?)
+           ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), updated_at = CURRENT_TIMESTAMP`,
+          ['activities', JSON.stringify(activities)]
+        );
+
+        return res.status(200).json({
+          ok: true,
+          registration: newReg,
+          registeredCount: activities[targetIndex].registeredCount
+        });
+      }
+
+      // All general collection writes require a verified Admin session
+      const session = await verifyAdminSession(req, pool);
+      if (!session) {
+        return res.status(401).json({
+          ok: false,
+          message: 'Akses ditolak: Silakan login sebagai administrator terlebih dahulu.'
+        });
+      }
+
+      const { key, data, updates } = body;
 
       const upsertCollection = async (collKey, collData) => {
+        if (!ALLOWED_COLLECTION_KEYS.has(collKey)) {
+          throw new Error(`Collection key tidak valid: ${collKey}`);
+        }
+
+        let cleanData = sanitizeCollectionForResponse(collKey, collData, { isAdmin: true });
+
+        // Protect adminAccount credentials from ever being overwritten via /api/data
+        if (collKey === 'settings' && cleanData && typeof cleanData === 'object') {
+          const creds = await getOrInitAdminCredentials(pool);
+          cleanData = {
+            ...cleanData,
+            adminAccount: {
+              email: creds.email,
+              isCustom: Boolean(creds.isCustom),
+              updatedAt: creds.updatedAt || 'Bawaan Sistem'
+            }
+          };
+        }
+
         const query = `
           INSERT INTO mapakti_collections (collection_key, data_json)
           VALUES (?, ?)
           ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), updated_at = CURRENT_TIMESTAMP
         `;
-        await pool.execute(query, [collKey, JSON.stringify(collData)]);
+        await pool.execute(query, [collKey, JSON.stringify(cleanData)]);
 
-        // Safe optional background sync for relational members table (never fails main collection save)
-        if (collKey === 'members' && Array.isArray(collData)) {
+        // Safe optional background sync for relational members table
+        if (collKey === 'members' && Array.isArray(cleanData)) {
           try {
             const memberQuery = `
               INSERT INTO members (id, name, nia, generation, join_year, faculty, membership_status, specialization_division, phone, email, achievements, photo_url, is_published)
@@ -155,8 +267,7 @@ export default async function handler(req, res) {
                 photo_url = VALUES(photo_url),
                 is_published = VALUES(is_published)
             `;
-            // Execute in batches or safe map
-            for (const m of collData) {
+            for (const m of cleanData) {
               if (!m || !m.name) continue;
               const safeId = String(m.id || `mem-${Math.random().toString(36).substr(2, 9)}`);
               const parsedYear = parseInt(m.joinYear, 10);
@@ -186,6 +297,9 @@ export default async function handler(req, res) {
       };
 
       if (key && data !== undefined) {
+        if (!ALLOWED_COLLECTION_KEYS.has(key)) {
+          return res.status(400).json({ ok: false, message: 'Invalid collection key' });
+        }
         await upsertCollection(key, data);
         return res.status(200).json({
           ok: true,
@@ -196,6 +310,11 @@ export default async function handler(req, res) {
       }
 
       if (updates && typeof updates === 'object') {
+        for (const k of Object.keys(updates)) {
+          if (!ALLOWED_COLLECTION_KEYS.has(k)) {
+            return res.status(400).json({ ok: false, message: `Invalid collection key: ${k}` });
+          }
+        }
         for (const [k, v] of Object.entries(updates)) {
           await upsertCollection(k, v);
         }
@@ -212,6 +331,6 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, message: 'Method Not Allowed' });
   } catch (error) {
     console.error('API Error:', error);
-    return res.status(500).json({ ok: false, error: error.message });
+    return res.status(500).json({ ok: false, message: 'Terjadi kesalahan pada server.' });
   }
 }

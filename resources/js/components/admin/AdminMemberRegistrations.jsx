@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
+import { sanitizeExternalUrl } from '../../utils/sanitize';
 import {
   UserPlus,
   ExternalLink,
@@ -235,7 +236,7 @@ export const AdminMemberRegistrations = () => {
                 <span>Tautan Google Form Resmi</span>
               </h3>
               <a
-                href={formData.registrationGformUrl}
+                href={sanitizeExternalUrl(formData.registrationGformUrl, 'https://forms.gle/')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-xs text-[#F5C400] hover:underline flex items-center gap-1 font-semibold"
@@ -259,7 +260,7 @@ export const AdminMemberRegistrations = () => {
                     className="flex-1 bg-slate-950 border border-slate-700 focus:border-[#F5C400] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none font-mono"
                   />
                   <a
-                    href={formData.registrationGformUrl}
+                    href={sanitizeExternalUrl(formData.registrationGformUrl, 'https://forms.gle/')}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold flex items-center gap-1 border border-slate-700"

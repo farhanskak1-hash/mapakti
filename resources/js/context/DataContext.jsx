@@ -17,6 +17,7 @@ import {
   initialAuditLogs,
   initialNotifications
 } from '../data/initialData';
+import { stripPrototypeKeys } from '../utils/sanitize';
 
 // Lightweight IndexedDB helper for unlimited client-side persistence
 const IDB_NAME = 'mapakti_db';
@@ -112,6 +113,26 @@ const idbSet = async (key, val) => {
   }
 };
 
+const idbDelete = async (key) => {
+  try {
+    const db = await getDb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        store.delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  } catch (e) {
+    return false;
+  }
+};
+
 const getPendingSyncFlag = (key) => {
   if (typeof window === 'undefined') return false;
   try {
@@ -165,14 +186,15 @@ const normalizeCollection = (key, raw, fallback) => {
       next.heroSlides = fallback.heroSlides;
     }
 
-    if (!next.adminAccount && typeof window !== 'undefined') {
-      try {
-        const rawAcc = localStorage.getItem('mapakti_admin_account');
-        if (rawAcc) next.adminAccount = JSON.parse(rawAcc);
-      } catch (e) {}
-    }
-    if (!next.adminAccount) {
+    if (!next.adminAccount || typeof next.adminAccount !== 'object') {
       next.adminAccount = fallback.adminAccount;
+    } else {
+      // Never retain plaintext password or hash in client state/storage
+      next.adminAccount = {
+        email: next.adminAccount.email || '',
+        isCustom: Boolean(next.adminAccount.isCustom),
+        updatedAt: next.adminAccount.updatedAt || 'Bawaan Sistem'
+      };
     }
     return next;
   }
@@ -421,11 +443,10 @@ export const DataProvider = ({ children }) => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Admin Authentication State
-  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem('mapakti_admin_auth') === 'true';
-  });
+  // Admin Authentication State (always verified via server HttpOnly cookie, never trusted from localStorage)
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const isAdminAuthRef = useRef(false);
+  isAdminAuthRef.current = isAdminAuthenticated;
   const [showLoginModal, setShowLoginModal] = useState(false);
 
   // Modals & Detail Viewers
@@ -511,6 +532,7 @@ export const DataProvider = ({ children }) => {
         const res = await fetch('/api/data', {
           method: 'POST',
           cache: 'no-store',
+          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json'
@@ -526,11 +548,24 @@ export const DataProvider = ({ children }) => {
         if (res.ok && resData?.ok === true) {
           setIsDbConnected(true);
           setLastSyncError('');
-          // Clear pending flag only if no newer local edit superseded this request
           if (!requestUpdatedAt || (localUpdatedAtRef.current[key] || 0) <= requestUpdatedAt) {
             clearPendingSyncFlag(key);
           }
           return true;
+        }
+
+        if (res.status === 401) {
+          clearPendingSyncFlag(key);
+          setIsAdminAuthenticated(false);
+          setIsAdminMode(false);
+          if (key !== 'audit_logs' && key !== 'notifications') {
+            addToast({
+              type: 'error',
+              title: 'Sesi Berakhir / Tidak Terotorisasi',
+              message: 'Silakan login kembali sebagai administrator untuk menyimpan perubahan.'
+            });
+          }
+          return false;
         }
 
         const errMsg =
@@ -623,6 +658,7 @@ export const DataProvider = ({ children }) => {
         const res = await fetch(`/api/data?_t=${now}`, {
           method: 'GET',
           cache: 'no-store',
+          credentials: 'same-origin',
           headers: {
             'Accept': 'application/json',
             'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -641,6 +677,13 @@ export const DataProvider = ({ children }) => {
           return false;
         }
 
+        if (typeof resData.isAdmin === 'boolean') {
+          setIsAdminAuthenticated(resData.isAdmin);
+          if (!resData.isAdmin) {
+            setIsAdminMode(false);
+          }
+        }
+
         const d = resData.data;
         serverHydratedRef.current = true;
         setIsDbConnected(true);
@@ -651,8 +694,7 @@ export const DataProvider = ({ children }) => {
           const inFlight = (inFlightSyncsRef.current[key] || 0) > 0;
 
           if (isPending || inFlight) {
-            // Protect unsynced local edits and retry pushing to server if not currently in-flight
-            if (isPending && !inFlight) {
+            if (isPending && !inFlight && isAdminAuthRef.current) {
               syncToApi(key, stateRefs.current[key], localUpdatedAtRef.current[key] || Date.now());
             }
             continue;
@@ -662,22 +704,7 @@ export const DataProvider = ({ children }) => {
           if (serverVal === undefined || serverVal === null) continue;
           if (key === 'settings' && (typeof serverVal !== 'object' || Object.keys(serverVal).length === 0)) continue;
 
-          let nextVal = normalizeCollection(key, serverVal, COLLECTION_DEFAULTS[key]);
-
-          if (key === 'settings') {
-            let localAcc = stateRefs.current.settings?.adminAccount;
-            if (!localAcc?.isCustom && typeof window !== 'undefined') {
-              try {
-                const rawAcc = localStorage.getItem('mapakti_admin_account');
-                if (rawAcc) localAcc = JSON.parse(rawAcc);
-              } catch (e) {}
-            }
-
-            if (localAcc?.isCustom && !nextVal.adminAccount?.isCustom) {
-              nextVal = { ...nextVal, adminAccount: localAcc };
-              syncToApi('settings', nextVal, Date.now());
-            }
-          }
+          const nextVal = normalizeCollection(key, serverVal, COLLECTION_DEFAULTS[key]);
 
           // Skip React state update if data is unchanged
           let isSame = false;
@@ -700,9 +727,42 @@ export const DataProvider = ({ children }) => {
     [safeSetStorage, syncToApi]
   );
 
-  // Initial hydrate from Database via /api/data
+  // Verify server admin session & purge legacy plaintext credentials from browser storage on mount
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('mapakti_admin_auth');
+        localStorage.removeItem('mapakti_admin_account');
+      } catch (e) {}
+    }
+    let active = true;
+    async function checkSession() {
+      try {
+        const res = await fetch(`/api/auth?_t=${Date.now()}`, {
+          method: 'GET',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json' }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && data?.ok) {
+          const authed = Boolean(data.authenticated);
+          setIsAdminAuthenticated(authed);
+          if (authed && data.adminAccount) {
+            rawSetSettings((prev) => ({
+              ...prev,
+              adminAccount: data.adminAccount
+            }));
+          }
+        }
+      } catch (e) {}
+    }
+    checkSession();
     refreshFromDb({ force: true });
+    return () => {
+      active = false;
+    };
   }, [refreshFromDb]);
 
   // Recover from IndexedDB only for pending unsynced edits or empty localStorage cache
@@ -866,7 +926,7 @@ export const DataProvider = ({ children }) => {
     } catch (e) {}
   }, []);
 
-  // Audit Logging (FR-20)
+  // Audit Logging (FR-20) — hanya sync ke server bila sesi admin aktif
   const addAuditLog = useCallback(
     (action, module, details) => {
       const currentSettings = stateRefs.current.settings;
@@ -878,122 +938,181 @@ export const DataProvider = ({ children }) => {
         module,
         details
       };
-      setAuditLogs((prev) => [newLog, ...prev].slice(0, 50));
+      if (isAdminAuthRef.current) {
+        setAuditLogs((prev) => [newLog, ...prev].slice(0, 50));
+      } else {
+        const nextLogs = [newLog, ...stateRefs.current.audit_logs].slice(0, 50);
+        stateRefs.current.audit_logs = nextLogs;
+        rawSetAuditLogs(nextLogs);
+      }
     },
     [setAuditLogs]
   );
 
-  // Admin Authentication handlers (FR-20)
-  const loginAdmin = (email, password) => {
-    let activeAccount = settings?.adminAccount;
-    if (!activeAccount?.password && typeof window !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('mapakti_admin_account');
-        if (stored) activeAccount = JSON.parse(stored);
-      } catch (e) {}
-    }
+  // Admin Authentication handlers (Server-Verified HttpOnly Session Cookie)
+  const loginAdmin = async (email, password) => {
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    const cleanPass = password?.trim() || '';
 
-    const configuredEmail = (activeAccount?.email || 'admin@mapakti.tegal').trim().toLowerCase();
-    const configuredPassword = (activeAccount?.password || 'MAPAKTI17JULI').trim();
-
-    const cleanEmail = email?.trim().toLowerCase();
-    const cleanPass = password?.trim();
-
-    const isMatch = cleanEmail === configuredEmail && cleanPass === configuredPassword;
-
-    if (isMatch) {
-      setIsAdminAuthenticated(true);
-      safeSetStorage('admin_auth', 'true');
-      setIsAdminMode(true);
-      setShowLoginModal(false);
-      addAuditLog('LOGIN', 'Keamanan', `Administrator (${cleanEmail}) berhasil login ke Control Panel`);
-      addToast({
-        type: 'success',
-        title: 'Login Berhasil',
-        message: 'Selamat datang di Panel Administrator MAPAKTI UPS Tegal.'
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'login',
+          email: cleanEmail,
+          password: cleanPass
+        })
       });
-      return true;
-    } else {
+
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.authenticated) {
+        isAdminAuthRef.current = true;
+        setIsAdminAuthenticated(true);
+        if (data.adminAccount) {
+          const updatedSettings = {
+            ...stateRefs.current.settings,
+            adminAccount: data.adminAccount
+          };
+          stateRefs.current.settings = updatedSettings;
+          rawSetSettings(updatedSettings);
+        }
+        setIsAdminMode(true);
+        setShowLoginModal(false);
+        await refreshFromDb({ force: true });
+        addAuditLog('LOGIN', 'Keamanan', `Administrator (${cleanEmail}) berhasil login ke Control Panel`);
+        addToast({
+          type: 'success',
+          title: 'Login Berhasil',
+          message: 'Selamat datang di Panel Administrator MAPAKTI UPS Tegal.'
+        });
+        return { success: true };
+      }
+
+      const message = data?.message || 'Email atau kata sandi tidak sesuai.';
       addToast({
         type: 'error',
         title: 'Login Gagal',
-        message: 'Email atau kata sandi tidak sesuai. Jika baru saja mengubah sandi, gunakan kata sandi baru Anda!'
+        message
       });
-      return false;
+      return { success: false, message };
+    } catch (err) {
+      const message = 'Tidak dapat terhubung ke layanan autentikasi server.';
+      addToast({
+        type: 'error',
+        title: 'Kesalahan Koneksi',
+        message
+      });
+      return { success: false, message };
     }
   };
 
-  // Update Admin Credentials (Email & Password Reset)
-  const updateAdminCredentials = ({ currentPassword, newEmail, newPassword }) => {
-    let activeAccount = settings?.adminAccount;
-    if (!activeAccount?.password && typeof window !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('mapakti_admin_account');
-        if (stored) activeAccount = JSON.parse(stored);
-      } catch (e) {}
-    }
-
-    const configuredPassword = (activeAccount?.password || 'MAPAKTI17JULI').trim();
-    const cleanCurrentPass = currentPassword?.trim();
-
-    if (cleanCurrentPass !== configuredPassword) {
-      return { success: false, message: 'Kata sandi saat ini yang Anda masukkan salah.' };
-    }
-
+  // Update Admin Credentials (Server-Verified Hash Rotation & Session Renewal)
+  const updateAdminCredentials = async ({ currentPassword, newEmail, newPassword }) => {
     const cleanEmail = newEmail?.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { success: false, message: 'Format alamat email tidak valid.' };
     }
 
     const cleanNewPass = newPassword?.trim();
-    if (!cleanNewPass || cleanNewPass.length < 6) {
-      return { success: false, message: 'Kata sandi baru minimal harus 6 karakter.' };
+    if (!cleanNewPass || cleanNewPass.length < 8) {
+      return { success: false, message: 'Kata sandi baru minimal harus 8 karakter.' };
     }
 
-    if (cleanNewPass === configuredPassword) {
-      return { success: false, message: 'Kata sandi baru tidak boleh sama dengan kata sandi lama.' };
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'change_credentials',
+          currentPassword: currentPassword?.trim() || '',
+          newEmail: cleanEmail,
+          newPassword: cleanNewPass
+        })
+      });
+
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        const updatedSettings = {
+          ...stateRefs.current.settings,
+          adminAccount: data.adminAccount || {
+            email: cleanEmail,
+            isCustom: true,
+            updatedAt: new Date().toLocaleString('id-ID')
+          }
+        };
+        stateRefs.current.settings = updatedSettings;
+        rawSetSettings(updatedSettings);
+        safeSetStorage('settings', updatedSettings);
+
+        addAuditLog(
+          'UPDATE',
+          'Keamanan Akun',
+          `Kata sandi administrator diperbarui (Email: ${cleanEmail}). Sesi dan sandi lama dinonaktifkan.`
+        );
+        addToast({
+          type: 'success',
+          title: 'Kata Sandi Diperbarui',
+          message: 'Kata sandi baru berhasil aktif. Kata sandi lama sudah dinonaktifkan permanen.'
+        });
+        return { success: true };
+      }
+
+      return { success: false, message: data?.message || 'Gagal memperbarui kredensial administrator.' };
+    } catch (err) {
+      return { success: false, message: 'Gagal menghubungi server autentikasi.' };
     }
-
-    const nowFormatted = new Date().toLocaleString('id-ID', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-
-    const updatedAccount = {
-      email: cleanEmail,
-      password: cleanNewPass,
-      isCustom: true,
-      updatedAt: nowFormatted
-    };
-
-    safeSetStorage('admin_account', updatedAccount);
-    setSettings((prev) => ({
-      ...prev,
-      adminAccount: updatedAccount
-    }));
-
-    addAuditLog(
-      'UPDATE',
-      'Keamanan Akun',
-      `Kata sandi administrator diperbarui (Email: ${cleanEmail}). Kredensial lama dinonaktifkan.`
-    );
-    addToast({
-      type: 'success',
-      title: 'Kata Sandi Diperbarui',
-      message: 'Kata sandi baru berhasil aktif. Kata sandi lama sudah dinonaktifkan permanen.'
-    });
-
-    return { success: true };
   };
 
-  const logoutAdmin = () => {
-    setIsAdminAuthenticated(false);
-    localStorage.removeItem('mapakti_admin_auth');
-    setIsAdminMode(false);
+  const logoutAdmin = async () => {
     addAuditLog('LOGOUT', 'Keamanan', 'Administrator mengakhiri sesi kerja');
+
+    try {
+      await fetch('/api/auth', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' })
+      });
+    } catch (e) {}
+
+    isAdminAuthRef.current = false;
+    setIsAdminAuthenticated(false);
+    setIsAdminMode(false);
+
+    // Purge cached sensitive/admin-only collections from browser storage upon logout
+    const sensitiveKeys = [
+      'admin_auth',
+      'admin_account',
+      'members',
+      'alumni',
+      'news',
+      'act_regs',
+      'mem_regs',
+      'audit_logs',
+      'notifications'
+    ];
+    for (const k of sensitiveKeys) {
+      try {
+        localStorage.removeItem(`mapakti_${k}`);
+        clearPendingSyncFlag(k);
+      } catch (e) {}
+      idbDelete(`mapakti_${k}`);
+    }
+
+    await refreshFromDb({ force: true });
+
     addToast({
       type: 'info',
       title: 'Sesi Berakhir',
@@ -1037,8 +1156,8 @@ export const DataProvider = ({ children }) => {
     return true;
   };
 
-  // Activity Registration (FR-08)
-  const registerForActivity = (activityId, data) => {
+  // Activity Registration (FR-08) — via strictly validated public endpoint action
+  const registerForActivity = async (activityId, data) => {
     const targetActivity = activities.find((a) => a.id === activityId);
     if (!targetActivity || !targetActivity.isRegistrationOpen) {
       addToast({
@@ -1049,45 +1168,54 @@ export const DataProvider = ({ children }) => {
       return false;
     }
 
-    const newActReg = {
-      id: `act-reg-${Date.now()}`,
-      activityId,
-      activityName: targetActivity.name,
-      participantName: data.participantName,
-      identityNumber: data.identityNumber,
-      institution: data.institution,
-      phone: data.phone,
-      email: data.email,
-      registeredAt: new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }),
-      attendanceStatus: 'Belum Hadir'
-    };
+    try {
+      const res = await fetch('/api/data', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'public_activity_register',
+          activityId,
+          participant: data
+        })
+      });
 
-    setActivityRegistrations((prev) => [newActReg, ...prev]);
-    setActivities((prev) =>
-      prev.map((act) =>
-        act.id === activityId ? { ...act, registeredCount: (act.registeredCount || 0) + 1 } : act
-      )
-    );
+      const resData = await res.json().catch(() => null);
+      if (res.ok && resData?.ok) {
+        const nextActs = stateRefs.current.activities.map((act) =>
+          act.id === activityId
+            ? { ...act, registeredCount: resData.registeredCount ?? (act.registeredCount || 0) + 1 }
+            : act
+        );
+        stateRefs.current.activities = nextActs;
+        rawSetActivities(nextActs);
 
-    const newNotif = {
-      id: `notif-${Date.now()}`,
-      title: 'Peserta Kegiatan Baru',
-      message: `${data.participantName} mendaftar pada kegiatan "${targetActivity.name}".`,
-      type: 'activity_reg',
-      createdAt: 'Baru saja',
-      isRead: false
-    };
-    setNotifications((prev) => [newNotif, ...prev].slice(0, 40));
+        addToast({
+          type: 'success',
+          title: 'Pendaftaran Kegiatan Berhasil!',
+          message: `Data Anda telah tersimpan untuk kegiatan "${targetActivity.name}". Silakan cek informasi jadwal dan perlengkapan.`
+        });
+        return true;
+      }
 
-    addAuditLog('REGISTER_ACTIVITY', 'Kegiatan & Ekspedisi', `Peserta baru: ${data.participantName} pada ${targetActivity.name}`);
-
-    addToast({
-      type: 'success',
-      title: 'Pendaftaran Kegiatan Berhasil!',
-      message: `Data Anda telah tersimpan untuk kegiatan "${targetActivity.name}". Silakan cek informasi jadwal dan perlengkapan.`
-    });
-
-    return true;
+      addToast({
+        type: 'error',
+        title: 'Pendaftaran Gagal',
+        message: resData?.message || 'Gagal mengirim formulir pendaftaran kegiatan.'
+      });
+      return false;
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Kesalahan Koneksi',
+        message: 'Gagal mengirim data pendaftaran kegiatan ke server.'
+      });
+      return false;
+    }
   };
 
   // Privacy toggles (FR-04, FR-13)
@@ -1226,12 +1354,17 @@ export const DataProvider = ({ children }) => {
 
   const restoreBackupJson = (jsonString) => {
     try {
-      const data = JSON.parse(jsonString);
-      if (!data.payload) {
+      const parsedRaw = JSON.parse(jsonString);
+      const data = stripPrototypeKeys(parsedRaw);
+      if (!data || !data.payload || typeof data.payload !== 'object') {
         throw new Error('Format file backup tidak valid');
       }
       const p = data.payload;
-      if (p.settings) setSettings(p.settings);
+      if (p.settings && typeof p.settings === 'object') {
+        // Never allow backup files to overwrite admin credentials
+        const { adminAccount: _ignoredAcc, ...safeSettings } = p.settings;
+        setSettings((prev) => ({ ...prev, ...safeSettings }));
+      }
       if (p.profile) setProfile(p.profile);
       if (p.divisions) setDivisions(p.divisions);
       if (p.periods) setPeriods(p.periods);
@@ -1268,7 +1401,10 @@ export const DataProvider = ({ children }) => {
       localStorage.clear();
 
       for (const key of COLLECTION_KEYS) {
-        const defVal = COLLECTION_DEFAULTS[key];
+        const defVal =
+          key === 'settings' && stateRefs.current.settings?.adminAccount
+            ? { ...COLLECTION_DEFAULTS[key], adminAccount: stateRefs.current.settings.adminAccount }
+            : COLLECTION_DEFAULTS[key];
         stateRefs.current[key] = defVal;
         rawSettersRef.current[key](defVal);
         safeSetStorage(key, defVal);
@@ -1278,6 +1414,7 @@ export const DataProvider = ({ children }) => {
         const res = await fetch('/api/data', {
           method: 'POST',
           cache: 'no-store',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ updates: COLLECTION_DEFAULTS })
         });

@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { sanitizeImageUrl, sanitizeSvgContent } from '../../utils/sanitize';
 import {
   Upload,
   Image as ImageIcon,
@@ -27,17 +28,20 @@ export const compressImageFile = (file, maxWidth = 1440, maxHeight = 960, qualit
       return reject(new Error('Berkas yang dipilih bukan format gambar yang didukung (JPG, PNG, WebP, SVG, BMP)'));
     }
 
-    // Untuk SVG: baca sebagai teks / DataURL langsung
+    // Untuk SVG: sanitasi isi SVG dari script/event-handler berbahaya sebelum disematkan
     if (file.type === 'image/svg+xml') {
       const reader = new FileReader();
-      reader.onload = (e) =>
+      reader.onload = (e) => {
+        const cleanSvg = sanitizeSvgContent(String(e.target.result || ''));
+        const encoded = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanSvg)}`;
         resolve({
-          dataUrl: e.target.result,
+          dataUrl: encoded,
           originalBytes: file.size,
-          compressedBytes: e.target.result.length
+          compressedBytes: encoded.length
         });
+      };
       reader.onerror = () => reject(new Error('Gagal membaca berkas SVG'));
-      reader.readAsDataURL(file);
+      reader.readAsText(file);
       return;
     }
 
@@ -454,7 +458,26 @@ export const ImageUploadInput = ({
             <input
               type="url"
               value={value}
-              onChange={(e) => onChange && onChange(e.target.value)}
+              onChange={(e) => {
+                const rawVal = e.target.value;
+                if (!rawVal.trim()) {
+                  onChange && onChange('');
+                  return;
+                }
+                // Block dangerous protocols such as javascript: or data:text/html immediately
+                if (/^\s*(javascript|vbscript|data\s*:\s*text\/html)/i.test(rawVal)) {
+                  setErrorMessage('Skema URL tidak diizinkan demi keamanan. Gunakan link https:// atau http://.');
+                  return;
+                }
+                setErrorMessage('');
+                onChange && onChange(rawVal);
+              }}
+              onBlur={(e) => {
+                const rawVal = e.target.value;
+                if (rawVal && !sanitizeImageUrl(rawVal, '')) {
+                  setErrorMessage('URL gambar harus menggunakan protokol https://, http://, atau jalur /images/.');
+                }
+              }}
               placeholder="https://contoh.com/foto-anda.jpg atau https://images.unsplash.com/..."
               className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#F5C400] shadow-inner"
             />

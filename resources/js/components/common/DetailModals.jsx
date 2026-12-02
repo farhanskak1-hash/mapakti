@@ -51,10 +51,10 @@ export const DetailModals = () => {
   });
   const [actRegSuccess, setActRegSuccess] = useState(false);
 
-  const handleActRegSubmit = (e) => {
+  const handleActRegSubmit = async (e) => {
     e.preventDefault();
     if (!selectedActivity) return;
-    const ok = registerForActivity(selectedActivity.id, actRegForm);
+    const ok = await registerForActivity(selectedActivity.id, actRegForm);
     if (ok) {
       setActRegSuccess(true);
       setActRegForm({

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useData } from '../../context/DataContext';
 import { Logo } from './Logo';
+import { sanitizePhoneDigits } from '../../utils/sanitize';
 import {
   Phone,
   MapPin,
@@ -120,9 +121,9 @@ export const Header = () => {
           {/* Quick Contacts & Admin Portal Button */}
           <div className="flex items-center gap-4 flex-shrink-0 text-[11px]">
             <a
-              href={`https://wa.me/${settings.whatsappNumber}`}
+              href={`https://wa.me/${sanitizePhoneDigits(settings.whatsappNumber)}`}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="hover:text-[#F5C400] transition-colors hidden sm:flex items-center gap-1.5"
             >
               <Phone className="w-3 h-3 text-[#F5C400]" />

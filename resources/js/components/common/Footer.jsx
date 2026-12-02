@@ -2,6 +2,7 @@ import React from 'react';
 import { useData } from '../../context/DataContext';
 import { Logo } from './Logo';
 import { Instagram, Youtube, Facebook, TikTok } from './SocialIcons';
+import { sanitizeExternalUrl } from '../../utils/sanitize';
 import {
   MapPin,
   Phone,
@@ -48,36 +49,36 @@ export const Footer = () => {
             {/* Social Links */}
             <div className="flex items-center gap-3 pt-2">
               <a
-                href={settings.socialMedia?.instagram || 'https://instagram.com'}
+                href={sanitizeExternalUrl(settings.socialMedia?.instagram, 'https://instagram.com')}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-[#F5C400] hover:border-[#F5C400]/40 transition-colors"
                 title="Instagram MAPAKTI"
               >
                 <Instagram className="w-4 h-4" />
               </a>
               <a
-                href={settings.socialMedia?.youtube || 'https://youtube.com'}
+                href={sanitizeExternalUrl(settings.socialMedia?.youtube, 'https://youtube.com')}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-red-400 hover:border-red-400/40 transition-colors"
                 title="YouTube MAPAKTI"
               >
                 <Youtube className="w-4 h-4" />
               </a>
               <a
-                href={settings.socialMedia?.facebook || 'https://facebook.com'}
+                href={sanitizeExternalUrl(settings.socialMedia?.facebook, 'https://facebook.com')}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-blue-400 hover:border-blue-400/40 transition-colors"
                 title="Facebook MAPAKTI"
               >
                 <Facebook className="w-4 h-4" />
               </a>
               <a
-                href={settings.socialMedia?.tiktok || 'https://tiktok.com'}
+                href={sanitizeExternalUrl(settings.socialMedia?.tiktok, 'https://tiktok.com')}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-pink-400 hover:border-pink-400/40 transition-colors"
                 title="TikTok MAPAKTI"
               >

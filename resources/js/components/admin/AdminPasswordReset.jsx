@@ -42,7 +42,7 @@ export const AdminPasswordReset = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Password strength calculation
-  const hasMinLength = newPassword.length >= 6;
+  const hasMinLength = newPassword.length >= 8;
   const hasMixedCase = /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword);
   const hasNumberOrSpecial = /[\d\W]/.test(newPassword);
 
@@ -56,7 +56,7 @@ export const AdminPasswordReset = () => {
 
   const passwordsMatch = newPassword && confirmPassword && newPassword === confirmPassword;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
@@ -66,8 +66,8 @@ export const AdminPasswordReset = () => {
       return;
     }
 
-    if (!newPassword || newPassword.length < 6) {
-      setErrorMsg('Kata sandi baru minimal harus terdiri dari 6 karakter.');
+    if (!newPassword || newPassword.length < 8) {
+      setErrorMsg('Kata sandi baru minimal harus terdiri dari 8 karakter.');
       return;
     }
 
@@ -79,7 +79,7 @@ export const AdminPasswordReset = () => {
     setIsSubmitting(true);
 
     try {
-      const result = updateAdminCredentials({
+      const result = await updateAdminCredentials({
         currentPassword,
         newEmail: email,
         newPassword
@@ -241,7 +241,7 @@ export const AdminPasswordReset = () => {
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimal 8 karakter"
                   className="w-full bg-slate-950 border border-slate-700 focus:border-[#F5C400] rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors"
                 />
                 <button
@@ -267,7 +267,7 @@ export const AdminPasswordReset = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-400 pt-1">
                     <div className={`flex items-center gap-1 ${hasMinLength ? 'text-emerald-400' : 'text-slate-500'}`}>
-                      <CheckCircle2 className="w-3 h-3" /> Min. 6 karakter
+                      <CheckCircle2 className="w-3 h-3" /> Min. 8 karakter
                     </div>
                     <div className={`flex items-center gap-1 ${hasMixedCase ? 'text-emerald-400' : 'text-slate-500'}`}>
                       <CheckCircle2 className="w-3 h-3" /> Huruf besar & kecil

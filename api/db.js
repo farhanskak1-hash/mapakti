@@ -10,15 +10,22 @@ export function getPool() {
     }
     const url = new URL(connectionUri);
 
+    const sslConfig = process.env.DB_SSL_CA
+      ? {
+          ca: process.env.DB_SSL_CA.replace(/\\n/g, '\n'),
+          rejectUnauthorized: true
+        }
+      : {
+          rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
+        };
+
     pool = mysql.createPool({
       host: url.hostname,
       port: Number(url.port) || 3306,
       user: url.username,
       password: decodeURIComponent(url.password),
       database: url.pathname.replace(/^\//, '') || 'defaultdb',
-      ssl: {
-        rejectUnauthorized: false
-      },
+      ssl: sslConfig,
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
