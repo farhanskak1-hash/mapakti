@@ -1,7 +1,13 @@
 export const initialSiteSettings = {
   organizationName: 'MAPAKTI — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
   shortName: 'MAPAKTI UPS Tegal',
+  brandTitle: 'MAPAKTI',
+  brandBadge: 'UPS TEGAL',
+  brandSubtitle: 'Mahasiswa Pencinta Alam',
   tagline: 'Lestari Alamku, Jaya MAPAKTI-ku — Eksplorasi, Konservasi, dan Persaudaraan Rimba',
+  footerDescription:
+    'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.',
+  footerCopyright: '© 1984 - 2026 MAPAKTI Universitas Pancasakti Tegal. All Rights Reserved.',
   establishedYear: '1984',
   baseCampus: 'Universitas Pancasakti Tegal',
   logoUrl: '/images/logo-mapakti.png',

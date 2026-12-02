@@ -133,9 +133,13 @@ export const HomeSection = () => {
               <div className="relative group cursor-pointer" onClick={() => { setCurrentSection('profil'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
                 <div className="absolute -inset-6 bg-[#F5C400]/20 rounded-full blur-2xl group-hover:bg-[#F5C400]/35 transition-all duration-700 animate-pulse"></div>
                 <img
-                  src="/images/logo-mapakti.png"
-                  alt="Logo Resmi UKM MAPAKTI UPS Tegal"
+                  src={settings.logoUrl || '/images/logo-mapakti.png'}
+                  alt={`Logo Resmi ${settings.shortName || 'UKM MAPAKTI UPS Tegal'}`}
                   className="relative z-10 w-64 h-64 xl:w-72 xl:h-72 object-contain filter drop-shadow-[0_15px_35px_rgba(0,0,0,0.85)] transition-transform duration-700 group-hover:scale-105 group-hover:rotate-3"
+                  onError={(e) => {
+                    e.target.onerror = null;
+                    e.target.src = '/images/logo-mapakti.png';
+                  }}
                 />
               </div>
             </div>

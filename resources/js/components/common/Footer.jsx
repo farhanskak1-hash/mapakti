@@ -37,8 +37,8 @@ export const Footer = () => {
           <div className="space-y-4 md:col-span-1">
             <Logo size="md" lightText={true} />
             <p className="text-xs text-slate-400 leading-relaxed">
-              Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas,
-              mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.
+              {settings.footerDescription ||
+                'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.'}
             </p>
             <div className="text-[11px] text-[#F5C400] font-semibold italic">
               "{settings.tagline}"
@@ -190,7 +190,10 @@ export const Footer = () => {
       <div className="py-4 px-4 sm:px-6 bg-[#080d17]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px]">
           <div className="flex items-center gap-2">
-            <span>© {new Date().getFullYear()} MAPAKTI Universitas Pancasakti Tegal. Hak Cipta Dilindungi.</span>
+            <span>
+              {settings.footerCopyright ||
+                `© ${new Date().getFullYear()} MAPAKTI Universitas Pancasakti Tegal. Hak Cipta Dilindungi.`}
+            </span>
           </div>
 
           <div className="flex items-center gap-4 text-slate-500">

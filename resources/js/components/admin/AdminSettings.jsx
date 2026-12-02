@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
+import { ImageUploadInput } from '../common/ImageUploadInput';
+import { Logo } from '../common/Logo';
 import {
   Settings,
   Sparkles,
@@ -34,7 +36,14 @@ const buildSeoForm = (settings) => ({
   metaKeywords: settings?.metaKeywords || 'MAPAKTI, Mahasiswa Pencinta Alam, UPS Tegal, Diklatsar, Ekspedisi Slamet, Konservasi, Panjat Tebing, Hutan Gunung',
   organizationName: settings?.organizationName || 'MAPAKTI — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
   shortName: settings?.shortName || 'MAPAKTI UPS Tegal',
+  brandTitle: settings?.brandTitle ?? 'MAPAKTI',
+  brandBadge: settings?.brandBadge ?? 'UPS TEGAL',
+  brandSubtitle: settings?.brandSubtitle ?? 'Mahasiswa Pencinta Alam',
+  logoUrl: settings?.logoUrl || '/images/logo-mapakti.png',
   tagline: settings?.tagline || 'Lestari Alamku, Jaya MAPAKTI-ku',
+  footerDescription:
+    settings?.footerDescription ??
+    'Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI). Kawah candradimuka penempaan integritas, mental petualangan alam bebas, dan konservasi lingkungan hidup sejak 1984.',
   establishedYear: settings?.establishedYear || '1984',
   baseCampus: settings?.baseCampus || 'Universitas Pancasakti Tegal',
   announcementTicker: settings?.announcementTicker || '',
@@ -354,16 +363,93 @@ export const AdminSettings = () => {
             </div>
           </div>
 
-          {/* Pengaturan Identitas Global */}
+          {/* Pengaturan Identitas Global, Logo & Footer */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6">
             <div>
               <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#F5C400]" />
-                Identitas Global & Teks Berjalan
+                Identitas Global, Logo & Footer
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                Teks identitas utama yang tampil di seluruh header, footer, dan bar navigasi.
+                Teks identitas, logo header/footer, deskripsi footer, tagline, dan pengumuman yang tampil di seluruh website.
               </p>
+            </div>
+
+            {/* Live Preview Identitas Footer & Header */}
+            <div className="p-5 rounded-2xl bg-[#0b1424] border border-slate-800 space-y-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Pratinjau Identitas Footer & Header
+              </div>
+              <Logo
+                size="md"
+                lightText={true}
+                customLogoUrl={formData.logoUrl}
+                customBrandTitle={formData.brandTitle}
+                customBrandBadge={formData.brandBadge}
+                customBrandSubtitle={formData.brandSubtitle}
+              />
+              <p className="text-xs text-slate-400 leading-relaxed max-w-md">
+                {formData.footerDescription}
+              </p>
+              <div className="text-[11px] text-[#F5C400] font-semibold italic">
+                "{formData.tagline}"
+              </div>
+            </div>
+
+            {/* Logo & Brand Header/Footer */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5">
+                <ImageUploadInput
+                  value={formData.logoUrl}
+                  onChange={(url) => setFormData({ ...formData, logoUrl: url })}
+                  label="Logo Organisasi (Header, Footer & Hero)"
+                  hint="Upload PNG/SVG transparan atau tempel link URL gambar logo"
+                  aspectRatio="aspect-square"
+                  maxWidth={600}
+                  maxHeight={600}
+                />
+              </div>
+
+              <div className="lg:col-span-7 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                    Judul Brand Logo (Teks Besar)
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.brandTitle}
+                    onChange={(e) => setFormData({ ...formData, brandTitle: e.target.value })}
+                    placeholder="MAPAKTI"
+                    className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-[#F5C400]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                    Badge Samping Logo
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.brandBadge}
+                    onChange={(e) => setFormData({ ...formData, brandBadge: e.target.value })}
+                    placeholder="UPS TEGAL"
+                    className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-[#F5C400]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                    Subjudul Bawah Logo
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.brandSubtitle}
+                    onChange={(e) => setFormData({ ...formData, brandSubtitle: e.target.value })}
+                    placeholder="Mahasiswa Pencinta Alam"
+                    className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-[#F5C400]"
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -424,6 +510,22 @@ export const AdminSettings = () => {
                   />
                 </div>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                Deskripsi Identitas Footer
+              </label>
+              <textarea
+                rows={3}
+                value={formData.footerDescription}
+                onChange={(e) => setFormData({ ...formData, footerDescription: e.target.value })}
+                placeholder="Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI)..."
+                className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 text-sm focus:outline-none focus:border-[#F5C400]"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Paragraf profil singkat yang tampil di bawah logo pada bagian footer website.
+              </p>
             </div>
 
             <div>
