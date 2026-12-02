@@ -24,13 +24,22 @@ import {
 
 export const DetailModals = () => {
   const {
-    selectedNews, setSelectedNews,
-    selectedActivity, setSelectedActivity,
-    selectedMember, setSelectedMember,
-    selectedDiklatsar, setSelectedDiklatsar,
+    news,
+    activities,
+    members,
+    diklatsarEvents,
+    selectedNews: rawSelectedNews, setSelectedNews,
+    selectedActivity: rawSelectedActivity, setSelectedActivity,
+    selectedMember: rawSelectedMember, setSelectedMember,
+    selectedDiklatsar: rawSelectedDiklatsar, setSelectedDiklatsar,
     lightboxImage, setLightboxImage,
     registerForActivity
   } = useData();
+
+  const selectedNews = rawSelectedNews ? news.find((n) => n.id === rawSelectedNews.id) || rawSelectedNews : null;
+  const selectedActivity = rawSelectedActivity ? activities.find((a) => a.id === rawSelectedActivity.id) || rawSelectedActivity : null;
+  const selectedMember = rawSelectedMember ? members.find((m) => m.id === rawSelectedMember.id) || rawSelectedMember : null;
+  const selectedDiklatsar = rawSelectedDiklatsar ? diklatsarEvents.find((d) => d.id === rawSelectedDiklatsar.id) || rawSelectedDiklatsar : null;
 
   // Activity Registration Form State (FR-08)
   const [actRegForm, setActRegForm] = useState({

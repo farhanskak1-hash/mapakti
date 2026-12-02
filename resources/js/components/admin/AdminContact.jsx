@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import {
   MapPin,
@@ -13,27 +13,41 @@ import {
 } from 'lucide-react';
 import { Instagram, Youtube, Facebook, TikTok } from '../common/SocialIcons';
 
-export const AdminContact = () => {
-  const { settings, setSettings, addAuditLog, addToast } = useData();
+const buildContactForm = (settings) => ({
+  secretariatAddress: settings.secretariatAddress || '',
+  phone: settings.phone || '',
+  whatsappNumber: settings.whatsappNumber || '',
+  email: settings.email || '',
+  operationalHours: settings.operationalHours || 'Senin - Sabtu: 10:00 - 21:00 WIB',
+  socialMedia: {
+    instagram: settings.socialMedia?.instagram || 'https://instagram.com/mapakti_upstegal',
+    youtube: settings.socialMedia?.youtube || 'https://youtube.com/@mapakti_official',
+    facebook: settings.socialMedia?.facebook || 'https://facebook.com/mapakti.upstegal',
+    tiktok: settings.socialMedia?.tiktok || 'https://tiktok.com/@mapakti_upstegal'
+  }
+});
 
-  const [formData, setFormData] = useState({
-    secretariatAddress: settings.secretariatAddress || '',
-    phone: settings.phone || '',
-    whatsappNumber: settings.whatsappNumber || '',
-    email: settings.email || '',
-    operationalHours: settings.operationalHours || 'Senin - Sabtu: 10:00 - 21:00 WIB',
-    socialMedia: {
-      instagram: settings.socialMedia?.instagram || 'https://instagram.com/mapakti_upstegal',
-      youtube: settings.socialMedia?.youtube || 'https://youtube.com/@mapakti_official',
-      facebook: settings.socialMedia?.facebook || 'https://facebook.com/mapakti.upstegal',
-      tiktok: settings.socialMedia?.tiktok || 'https://tiktok.com/@mapakti_upstegal'
+export const AdminContact = () => {
+  const { settings, updateSettings, addAuditLog, addToast } = useData();
+  const isDirtyRef = useRef(false);
+  const [formData, rawSetFormData] = useState(() => buildContactForm(settings));
+
+  const setFormData = (updater) => {
+    isDirtyRef.current = true;
+    rawSetFormData(updater);
+  };
+
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetFormData(buildContactForm(settings));
     }
-  });
+  }, [settings]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    isDirtyRef.current = false;
 
-    setSettings((prev) => ({
+    updateSettings((prev) => ({
       ...prev,
       ...formData
     }));
@@ -42,7 +56,7 @@ export const AdminContact = () => {
     addToast({
       type: 'success',
       title: 'Kontak Diperbarui',
-      message: 'Informasi kontak sekretariat berhasil disimpan ke database.'
+      message: 'Informasi kontak sekretariat berhasil disimpan dan langsung diperbarui.'
     });
   };
 

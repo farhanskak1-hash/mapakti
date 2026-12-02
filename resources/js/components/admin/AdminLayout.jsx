@@ -64,7 +64,11 @@ export const AdminLayout = () => {
     notifications,
     markNotificationAsRead,
     markAllNotificationsAsRead,
-    settings
+    settings,
+    isDbConnected,
+    isSyncing,
+    lastSyncError,
+    refreshFromDb
   } = useData();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -201,7 +205,7 @@ export const AdminLayout = () => {
               </div>
               <div className="truncate">
                 <div className="text-xs font-bold text-white truncate">Administrator</div>
-                <div className="text-[10px] text-slate-500 truncate">admin@mapakti.tegal</div>
+                <div className="text-[10px] text-slate-500 truncate">{settings.adminAccount?.email || 'admin@mapakti.tegal'}</div>
               </div>
             </div>
 
@@ -230,14 +234,38 @@ export const AdminLayout = () => {
 
           <div className="flex items-center gap-3">
             {/* Cloud Database Status */}
-            <div
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/40 text-[10px] font-bold text-emerald-400 shadow-sm"
-              title="Terhubung ke Database Cloud Aiven MySQL"
+            <button
+              type="button"
+              onClick={() => refreshFromDb && refreshFromDb({ force: true })}
+              className={`hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-bold shadow-sm transition-colors ${
+                isSyncing
+                  ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                  : isDbConnected
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-400 hover:bg-emerald-900/60'
+                  : 'bg-rose-950/60 border-rose-500/40 text-rose-300 hover:bg-rose-900/60'
+              }`}
+              title={
+                isSyncing
+                  ? 'Sedang menyinkronkan data ke server...'
+                  : isDbConnected
+                  ? 'Database server terhubung (klik untuk sinkronisasi ulang)'
+                  : `Mode lokal / DB belum tersinkron${lastSyncError ? `: ${lastSyncError}` : ''} (klik untuk coba lagi)`
+              }
             >
-              <Database className="w-3 h-3 text-emerald-400" />
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Aiven MySQL Online</span>
-            </div>
+              <Database className="w-3 h-3" />
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isSyncing
+                    ? 'bg-amber-400 animate-ping'
+                    : isDbConnected
+                    ? 'bg-emerald-400 animate-pulse'
+                    : 'bg-rose-400'
+                }`}
+              />
+              <span>
+                {isSyncing ? 'Menyinkronkan...' : isDbConnected ? 'Database Online' : 'Sinkron Lokal'}
+              </span>
+            </button>
 
             {/* Notification Bell Dropdown (FR-19) */}
             <div className="relative">

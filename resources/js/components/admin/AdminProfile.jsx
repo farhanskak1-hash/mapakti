@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import { ImageUploadInput } from '../common/ImageUploadInput';
 import {
@@ -21,49 +21,51 @@ import {
 } from 'lucide-react';
 import { initialProfile } from '../../data/initialData';
 
+const buildProfileForm = (profile, settings) => ({
+  headerBadge: profile?.headerBadge || initialProfile.headerBadge || 'Profil Resmi Organisasi',
+  title: profile?.title || initialProfile.title || 'Sejarah, Visi, Misi & Falsafah MAPAKTI',
+  subtitle: profile?.subtitle || initialProfile.subtitle || 'Mengenal jati diri Mahasiswa Pencinta Alam Universitas Pancasakti Tegal sebagai wadah pembinaan generasi muda rimbawan sejak 1984.',
+  historyBadge: profile?.historyBadge || initialProfile.historyBadge || 'Kilas Sejarah',
+  historyHeadline: profile?.historyHeadline || initialProfile.historyHeadline || 'Empat Dekade Mengabdi untuk Alam & Almamater',
+  historyShortDesc: profile?.historyShortDesc || initialProfile.historyShortDesc || 'Didirikan di Kampus Universitas Pancasakti Tegal dengan semangat Tri Dharma Perguruan Tinggi dan Kode Etik Pecinta Alam Indonesia.',
+  establishedYear: profile?.establishedYear || settings?.establishedYear || initialProfile.establishedYear || '1996',
+  campusBase: profile?.campusBase || initialProfile.campusBase || 'UPS Tegal',
+  history: profile?.history || initialProfile.history || '',
+  vision: profile?.vision || initialProfile.vision || '',
+  missions: profile?.missions && profile.missions.length > 0
+    ? [...profile.missions]
+    : [...initialProfile.missions],
+  ethicsTitle: profile?.ethicsTitle || initialProfile.ethicsTitle,
+  ethicsPreamble: profile?.ethicsPreamble || initialProfile.ethicsPreamble,
+  codeOfEthics:
+    profile?.codeOfEthics && profile.codeOfEthics.length > 0
+      ? [...profile.codeOfEthics]
+      : [...initialProfile.codeOfEthics],
+  ethicsRatification: profile?.ethicsRatification || initialProfile.ethicsRatification,
+  logoUrl: profile?.logoUrl || initialProfile.logoUrl || '/images/logo-mapakti.png',
+  symbolMeaning: profile?.symbolMeaning && profile.symbolMeaning.length > 0
+    ? [...profile.symbolMeaning]
+    : [...initialProfile.symbolMeaning]
+});
+
 export const AdminProfile = () => {
-  const { profile, setProfile, updateProfile, settings, setSettings, updateSettings, addAuditLog, addToast } = useData();
+  const { profile, updateProfile, settings, updateSettings, addAuditLog, addToast } = useData();
 
   // Tab aktif: default langsung ke 'sejarah' agar admin dapat langsung mengedit Kilas Sejarah & Banner Profil
   const [activeTab, setActiveTab] = useState('sejarah');
+  const isDirtyRef = useRef(false);
+  const [formData, rawSetFormData] = useState(() => buildProfileForm(profile, settings));
 
-  const [formData, setFormData] = useState({
-    // Banner Utama Profil
-    headerBadge: profile?.headerBadge || initialProfile.headerBadge || 'Profil Resmi Organisasi',
-    title: profile?.title || initialProfile.title || 'Sejarah, Visi, Misi & Falsafah MAPAKTI',
-    subtitle: profile?.subtitle || initialProfile.subtitle || 'Mengenal jati diri Mahasiswa Pencinta Alam Universitas Pancasakti Tegal sebagai wadah pembinaan generasi muda rimbawan sejak 1984.',
+  const setFormData = (updater) => {
+    isDirtyRef.current = true;
+    rawSetFormData(updater);
+  };
 
-    // Kilas Sejarah (Kartu Kiri)
-    historyBadge: profile?.historyBadge || initialProfile.historyBadge || 'Kilas Sejarah',
-    historyHeadline: profile?.historyHeadline || initialProfile.historyHeadline || 'Empat Dekade Mengabdi untuk Alam & Almamater',
-    historyShortDesc: profile?.historyShortDesc || initialProfile.historyShortDesc || 'Didirikan di Kampus Universitas Pancasakti Tegal dengan semangat Tri Dharma Perguruan Tinggi dan Kode Etik Pecinta Alam Indonesia.',
-    establishedYear: profile?.establishedYear || settings?.establishedYear || initialProfile.establishedYear || '1996',
-    campusBase: profile?.campusBase || initialProfile.campusBase || 'UPS Tegal',
-
-    // Narasi Lengkap Sejarah (Kartu Kanan)
-    history: profile?.history || initialProfile.history || '',
-
-    // Visi & Misi
-    vision: profile?.vision || initialProfile.vision || '',
-    missions: profile?.missions && profile.missions.length > 0
-      ? [...profile.missions]
-      : [...initialProfile.missions],
-
-    // Kode Etik Pecinta Alam Gladian IV 1974
-    ethicsTitle: profile?.ethicsTitle || initialProfile.ethicsTitle,
-    ethicsPreamble: profile?.ethicsPreamble || initialProfile.ethicsPreamble,
-    codeOfEthics:
-      profile?.codeOfEthics && profile.codeOfEthics.length > 3
-        ? [...profile.codeOfEthics]
-        : [...initialProfile.codeOfEthics],
-    ethicsRatification: profile?.ethicsRatification || initialProfile.ethicsRatification,
-
-    // Lambang & Filosofi
-    logoUrl: profile?.logoUrl || initialProfile.logoUrl || '/images/logo-mapakti.png',
-    symbolMeaning: profile?.symbolMeaning && profile.symbolMeaning.length > 0
-      ? [...profile.symbolMeaning]
-      : [...initialProfile.symbolMeaning]
-  });
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetFormData(buildProfileForm(profile, settings));
+    }
+  }, [profile, settings?.establishedYear]);
 
   // Handlers for Missions
   const handleAddMission = () => {
@@ -173,6 +175,7 @@ export const AdminProfile = () => {
 
   const handleSubmit = (e) => {
     e?.preventDefault();
+    isDirtyRef.current = false;
 
     const updatedProfile = {
       ...profile,

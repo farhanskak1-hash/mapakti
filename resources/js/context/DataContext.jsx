@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
   initialSiteSettings,
   initialProfile,
@@ -21,6 +21,32 @@ import {
 // Lightweight IndexedDB helper for unlimited client-side persistence
 const IDB_NAME = 'mapakti_db';
 const IDB_STORE = 'collections';
+const SYNC_CHANNEL_NAME = 'mapakti_data_sync';
+const SYNC_PING_KEY = 'mapakti_sync_ping';
+
+const COLLECTION_DEFAULTS = {
+  settings: initialSiteSettings,
+  profile: initialProfile,
+  divisions: initialDivisions,
+  periods: initialPeriods,
+  members: initialMembers,
+  programs: initialWorkPrograms,
+  activities: initialActivities,
+  act_regs: initialActivityRegistrations,
+  mem_regs: initialMemberRegistrations,
+  news: initialNews,
+  gallery: initialGallery,
+  diklatsar: initialDiklatsarEvents,
+  achievements: initialAchievements,
+  alumni: initialAlumni,
+  audit_logs: initialAuditLogs,
+  notifications: initialNotifications
+};
+
+const COLLECTION_KEYS = Object.keys(COLLECTION_DEFAULTS);
+const SEED_MEMBER_PHOTO_MAP = new Map(initialMembers.map((m) => [m.id, m.photoUrl]));
+const DEFAULT_FALLBACK_PHOTO =
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
 
 let idbPromise = null;
 function getDb() {
@@ -29,7 +55,7 @@ function getDb() {
       if (typeof window === 'undefined' || !window.indexedDB) return resolve(null);
       try {
         const req = indexedDB.open(IDB_NAME, 1);
-        req.onupgradeneeded = (e) => {
+        req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(IDB_STORE)) {
             db.createObjectStore(IDB_STORE);
@@ -86,36 +112,129 @@ const idbSet = async (key, val) => {
   }
 };
 
+const getPendingSyncFlag = (key) => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(`mapakti_${key}_pending_sync`) === 'true';
+  } catch (e) {
+    return false;
+  }
+};
+
+const setPendingSyncFlag = (key, updatedAt) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`mapakti_${key}_pending_sync`, 'true');
+    localStorage.setItem(`mapakti_${key}_updated_at`, String(updatedAt || Date.now()));
+  } catch (e) {}
+};
+
+const clearPendingSyncFlag = (key) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(`mapakti_${key}_pending_sync`);
+  } catch (e) {}
+};
+
+// Normalize collections non-destructively so missing schema keys get safe defaults
+// without discarding valid user additions/deletions (e.g. heroSlides or divisions count != 3)
+const normalizeCollection = (key, raw, fallback) => {
+  if (raw === null || raw === undefined) return fallback;
+
+  if (key === 'divisions') {
+    if (!Array.isArray(raw) || raw.length === 0) return fallback;
+    return raw;
+  }
+
+  if (key === 'settings') {
+    if (typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+    const next = {
+      ...fallback,
+      ...raw,
+      socialMedia: {
+        ...(fallback.socialMedia || {}),
+        ...(raw.socialMedia || {})
+      },
+      stats: {
+        ...(fallback.stats || {}),
+        ...(raw.stats || {})
+      }
+    };
+
+    if (!Array.isArray(raw.heroSlides) || raw.heroSlides.length === 0) {
+      next.heroSlides = fallback.heroSlides;
+    }
+
+    if (!next.adminAccount && typeof window !== 'undefined') {
+      try {
+        const rawAcc = localStorage.getItem('mapakti_admin_account');
+        if (rawAcc) next.adminAccount = JSON.parse(rawAcc);
+      } catch (e) {}
+    }
+    if (!next.adminAccount) {
+      next.adminAccount = fallback.adminAccount;
+    }
+    return next;
+  }
+
+  if (key === 'profile') {
+    if (typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+    const next = { ...fallback, ...raw };
+    if (!Array.isArray(raw.codeOfEthics) || raw.codeOfEthics.length === 0) {
+      next.codeOfEthics = fallback.codeOfEthics;
+    }
+    if (!raw.ethicsPreamble) next.ethicsPreamble = fallback.ethicsPreamble;
+    if (!raw.ethicsTitle) next.ethicsTitle = fallback.ethicsTitle;
+    if (!raw.ethicsRatification) next.ethicsRatification = fallback.ethicsRatification;
+    if (!raw.headerBadge) next.headerBadge = fallback.headerBadge;
+    if (!raw.title) next.title = fallback.title;
+    if (!raw.subtitle) next.subtitle = fallback.subtitle;
+    if (!raw.historyBadge) next.historyBadge = fallback.historyBadge;
+    if (!raw.historyHeadline) next.historyHeadline = fallback.historyHeadline;
+    if (!raw.historyShortDesc) next.historyShortDesc = fallback.historyShortDesc;
+    if (!raw.establishedYear) next.establishedYear = fallback.establishedYear;
+    if (!raw.campusBase) next.campusBase = fallback.campusBase;
+    return next;
+  }
+
+  if (key === 'members' && Array.isArray(raw)) {
+    return raw.map((m) => {
+      let status = m.membershipStatus || 'Anggota Tetap';
+      if (status.includes('Muda') || status.includes('AM')) status = 'Anggota Muda';
+      else if (status.includes('Luar') || status.includes('ALB')) status = 'Anggota Luar Biasa';
+      else status = 'Anggota Tetap';
+
+      let photo = m.photoUrl;
+      if (m.id && SEED_MEMBER_PHOTO_MAP.has(m.id) && m.id !== 'mem-1') {
+        const seedPhoto = SEED_MEMBER_PHOTO_MAP.get(m.id);
+        if (!photo || photo === DEFAULT_FALLBACK_PHOTO) {
+          photo = seedPhoto;
+        }
+      }
+
+      return {
+        ...m,
+        membershipStatus: status,
+        photoUrl: photo || DEFAULT_FALLBACK_PHOTO
+      };
+    });
+  }
+
+  return raw;
+};
+
 const DataContext = createContext(null);
 
 export const DataProvider = ({ children }) => {
-  // Tracking koleksi data yang telah dimodifikasi langsung oleh user dalam sesi ini
-  // (Mencegah tertimpa oleh respons loadFromDb yang lambat)
-  const userModifiedCollections = useRef(new Set());
+  const tabIdRef = useRef(`tab-${Math.random().toString(36).slice(2, 8)}-${Date.now()}`);
+  const broadcastChannelRef = useRef(null);
+  const localUpdatedAtRef = useRef({});
+  const inFlightSyncsRef = useRef({});
+  const serverHydratedRef = useRef(false);
+  const lastRefreshAtRef = useRef(0);
 
-  // Kumpulan key yang SANGAT KRITIS dan TIDAK BOLEH PERNAH DIHAPUS oleh proses pembersihan cache!
-  const PROTECTED_KEYS = new Set([
-    'mapakti_members',
-    'mapakti_diklatsar',
-    'mapakti_periods',
-    'mapakti_gallery',
-    'mapakti_profile',
-    'mapakti_settings',
-    'mapakti_admin_account',
-    'mapakti_admin_auth',
-    'mapakti_divisions',
-    'mapakti_members_user_edited',
-    'mapakti_members_updated_at',
-    'mapakti_diklatsar_user_edited',
-    'mapakti_diklatsar_updated_at',
-    'mapakti_periods_user_edited',
-    'mapakti_periods_updated_at',
-    'mapakti_gallery_user_edited',
-    'mapakti_gallery_updated_at'
-  ]);
-
-  // Storage Helper yang kebal terhadap QuotaExceededError & menjaga seluruh data dan foto tetap abadi
-  const safeSetStorage = (key, data) => {
+  // Storage Helper yang kebal terhadap QuotaExceededError & menjaga seluruh data dan foto tetap aman
+  const safeSetStorage = useCallback((key, data) => {
     if (typeof window === 'undefined') return;
 
     const storageKey = key.startsWith('mapakti_') ? key : `mapakti_${key}`;
@@ -123,14 +242,12 @@ export const DataProvider = ({ children }) => {
     // Cadangkan ke IndexedDB tanpa batas kuota
     idbSet(storageKey, data);
 
-    // Log & notifikasi tidak boleh membebani kuota atau mengorbankan data anggota
+    // Log & notifikasi tidak boleh membebani kuota atau mengorbankan data utama
     if (key === 'audit_logs' || key === 'notifications') {
       try {
         const truncated = Array.isArray(data) ? data.slice(0, 15) : data;
         localStorage.setItem(storageKey, JSON.stringify(truncated));
-      } catch (e) {
-        // Abaikan dengan senyap tanpa menyentuh key lain
-      }
+      } catch (e) {}
       return;
     }
 
@@ -146,135 +263,140 @@ export const DataProvider = ({ children }) => {
       localStorage.setItem(storageKey, serialized);
     } catch (err) {
       console.warn(`[MAPAKTI Storage] LocalStorage penuh pada ${storageKey}. Mengosongkan log riwayat lama...`);
-
-      // HANYA bersihkan log audit & notifikasi lama untuk mengosongkan ruang.
-      // JANGAN PERNAH menghapus gallery, news, activities, members, atau mereset foto!
       try {
         localStorage.removeItem('mapakti_audit_logs');
         localStorage.removeItem('mapakti_notifications');
         localStorage.setItem(storageKey, serialized);
       } catch (retryErr) {
-        // Jika masih penuh, data dan foto tetap 100% aman tersimpan di IndexedDB & database server
+        try {
+          // Hapus salinan lama di localStorage agar tidak menimpa data terbaru di IndexedDB
+          localStorage.removeItem(storageKey);
+        } catch (rmErr) {}
         console.info(`[MAPAKTI Storage] Data ${storageKey} tetap aman tersimpan di IndexedDB.`);
       }
     }
-  };
+  }, []);
 
-  // Helper to load from localStorage with fallback
-  const loadStored = (key, fallback) => {
+  const loadStored = useCallback((key, fallback) => {
+    if (typeof window === 'undefined') return fallback;
     try {
       const stored = localStorage.getItem(`mapakti_${key}`);
       if (!stored) return fallback;
       const parsed = JSON.parse(stored);
-      // Auto-migrate divisions & heroSlides if previous 5-division version was cached
-      if (key === 'divisions' && Array.isArray(parsed) && parsed.length !== 3) {
-        return fallback;
-      }
-      if (key === 'settings' && parsed) {
-        if (parsed.heroSlides && parsed.heroSlides.length !== 3) {
-          parsed.heroSlides = fallback.heroSlides;
-        }
-        if (!parsed.adminAccount) {
-          try {
-            const rawAcc = localStorage.getItem('mapakti_admin_account');
-            if (rawAcc) parsed.adminAccount = JSON.parse(rawAcc);
-          } catch (e) {}
-        }
-        if (!parsed.adminAccount) {
-          parsed.adminAccount = fallback.adminAccount;
-        }
-        return parsed;
-      }
-      // Auto-migrate profile if old 3-item stub is cached or missing header/history fields
-      if (key === 'profile' && parsed) {
-        if (!parsed.ethicsPreamble || !parsed.codeOfEthics || parsed.codeOfEthics.length <= 3) {
-          parsed.ethicsTitle = fallback.ethicsTitle;
-          parsed.ethicsPreamble = fallback.ethicsPreamble;
-          parsed.codeOfEthics = fallback.codeOfEthics;
-          parsed.ethicsRatification = fallback.ethicsRatification;
-        }
-        if (!parsed.headerBadge) parsed.headerBadge = fallback.headerBadge;
-        if (!parsed.title) parsed.title = fallback.title;
-        if (!parsed.subtitle) parsed.subtitle = fallback.subtitle;
-        if (!parsed.historyBadge) parsed.historyBadge = fallback.historyBadge;
-        if (!parsed.historyHeadline) parsed.historyHeadline = fallback.historyHeadline;
-        if (!parsed.historyShortDesc) parsed.historyShortDesc = fallback.historyShortDesc;
-        if (!parsed.establishedYear) parsed.establishedYear = fallback.establishedYear;
-        if (!parsed.campusBase) parsed.campusBase = fallback.campusBase;
-        return parsed;
-      }
-      // Auto-migrate members to strictly 3 types: Anggota Tetap, Anggota Luar Biasa, Anggota Muda
-      if (key === 'members' && Array.isArray(parsed)) {
-        const seedMap = new Map(initialMembers.map((m) => [m.id, m.photoUrl]));
-        return parsed.map((m) => {
-          let status = m.membershipStatus || 'Anggota Tetap';
-          if (status.includes('Muda') || status.includes('AM')) status = 'Anggota Muda';
-          else if (status.includes('Luar') || status.includes('ALB')) status = 'Anggota Luar Biasa';
-          else status = 'Anggota Tetap';
-
-          let photo = m.photoUrl;
-          // Auto-heal: jika foto anggota default ter-reset ke foto Bayu (photo-1534528741775-53994a69daeb), kembalikan ke foto asli masing-masing
-          if (m.id && seedMap.has(m.id) && m.id !== 'mem-1') {
-            const seedPhoto = seedMap.get(m.id);
-            if (!photo || photo === 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80') {
-              photo = seedPhoto;
-            }
-          }
-
-          return {
-            ...m,
-            membershipStatus: status,
-            photoUrl: photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-          };
-        });
-      }
-      return parsed;
+      return normalizeCollection(key, parsed, fallback);
     } catch (e) {
       console.warn(`Failed to read ${key} from storage:`, e);
       return fallback;
     }
-  };
+  }, []);
 
-  // Helper to get initial state with highest priority to user's local edits in browser
-  const getInitial = (key, fallback) => {
-    // 1. Cek localStorage terlebih dahulu (prioritas pada data terbaru hasil input user)
-    const storedVal = loadStored(key, null);
-    if (storedVal !== null && storedVal !== undefined) {
-      return storedVal;
-    }
-
-    // 2. Jika di localStorage belum ada, gunakan data yang diinjeksi server via window.__INITIAL_DATA__
-    if (typeof window !== 'undefined' && window.__INITIAL_DATA__ && window.__INITIAL_DATA__[key] !== undefined) {
-      const val = window.__INITIAL_DATA__[key];
-      if (val !== null && val !== undefined) {
-        return val;
+  const getInitial = useCallback(
+    (key, fallback) => {
+      // Jika ada perubahan lokal yang belum berhasil tersinkron ke server, prioritaskan data lokal
+      if (getPendingSyncFlag(key)) {
+        const storedVal = loadStored(key, null);
+        if (storedVal !== null && storedVal !== undefined) {
+          return storedVal;
+        }
       }
-    }
 
-    // 3. Fallback ke data bawaan awal
-    return fallback;
-  };
+      // Gunakan data server terbaru yang diinjeksi via window.__INITIAL_DATA__ jika tersedia
+      if (typeof window !== 'undefined' && window.__INITIAL_DATA__ && window.__INITIAL_DATA__[key] !== undefined) {
+        const val = window.__INITIAL_DATA__[key];
+        if (val !== null && val !== undefined) {
+          return normalizeCollection(key, val, fallback);
+        }
+      }
 
-  // Flag untuk mencegah efek awal menimpa database dengan data default saat ganti browser
-  const isHydratedRef = useRef(false);
+      // Fallback ke cache localStorage untuk tampilan instan sebelum fetch /api/data selesai
+      const storedVal = loadStored(key, null);
+      if (storedVal !== null && storedVal !== undefined) {
+        return storedVal;
+      }
+
+      return fallback;
+    },
+    [loadStored]
+  );
 
   // State initialization
-  const [settings, setSettings] = useState(() => getInitial('settings', initialSiteSettings));
-  const [profile, setProfile] = useState(() => getInitial('profile', initialProfile));
-  const [divisions, setDivisions] = useState(() => getInitial('divisions', initialDivisions));
-  const [periods, setPeriods] = useState(() => getInitial('periods', initialPeriods));
-  const [members, setMembers] = useState(() => getInitial('members', initialMembers));
-  const [programs, setPrograms] = useState(() => getInitial('programs', initialWorkPrograms));
-  const [activities, setActivities] = useState(() => getInitial('activities', initialActivities));
-  const [activityRegistrations, setActivityRegistrations] = useState(() => getInitial('act_regs', initialActivityRegistrations));
-  const [memberRegistrations, setMemberRegistrations] = useState(() => getInitial('mem_regs', initialMemberRegistrations));
-  const [news, setNews] = useState(() => getInitial('news', initialNews));
-  const [gallery, setGallery] = useState(() => getInitial('gallery', initialGallery));
-  const [diklatsarEvents, setDiklatsarEvents] = useState(() => getInitial('diklatsar', initialDiklatsarEvents));
-  const [achievements, setAchievements] = useState(() => getInitial('achievements', initialAchievements));
-  const [alumni, setAlumni] = useState(() => getInitial('alumni', initialAlumni));
-  const [auditLogs, setAuditLogs] = useState(() => getInitial('audit_logs', initialAuditLogs));
-  const [notifications, setNotifications] = useState(() => getInitial('notifications', initialNotifications));
+  const [settings, rawSetSettings] = useState(() => getInitial('settings', initialSiteSettings));
+  const [profile, rawSetProfile] = useState(() => getInitial('profile', initialProfile));
+  const [divisions, rawSetDivisions] = useState(() => getInitial('divisions', initialDivisions));
+  const [periods, rawSetPeriods] = useState(() => getInitial('periods', initialPeriods));
+  const [members, rawSetMembers] = useState(() => getInitial('members', initialMembers));
+  const [programs, rawSetPrograms] = useState(() => getInitial('programs', initialWorkPrograms));
+  const [activities, rawSetActivities] = useState(() => getInitial('activities', initialActivities));
+  const [activityRegistrations, rawSetActivityRegistrations] = useState(() =>
+    getInitial('act_regs', initialActivityRegistrations)
+  );
+  const [memberRegistrations, rawSetMemberRegistrations] = useState(() =>
+    getInitial('mem_regs', initialMemberRegistrations)
+  );
+  const [news, rawSetNews] = useState(() => getInitial('news', initialNews));
+  const [gallery, rawSetGallery] = useState(() => getInitial('gallery', initialGallery));
+  const [diklatsarEvents, rawSetDiklatsarEvents] = useState(() => getInitial('diklatsar', initialDiklatsarEvents));
+  const [achievements, rawSetAchievements] = useState(() => getInitial('achievements', initialAchievements));
+  const [alumni, rawSetAlumni] = useState(() => getInitial('alumni', initialAlumni));
+  const [auditLogs, rawSetAuditLogs] = useState(() => getInitial('audit_logs', initialAuditLogs));
+  const [notifications, rawSetNotifications] = useState(() => getInitial('notifications', initialNotifications));
+
+  const rawSettersRef = useRef({
+    settings: rawSetSettings,
+    profile: rawSetProfile,
+    divisions: rawSetDivisions,
+    periods: rawSetPeriods,
+    members: rawSetMembers,
+    programs: rawSetPrograms,
+    activities: rawSetActivities,
+    act_regs: rawSetActivityRegistrations,
+    mem_regs: rawSetMemberRegistrations,
+    news: rawSetNews,
+    gallery: rawSetGallery,
+    diklatsar: rawSetDiklatsarEvents,
+    achievements: rawSetAchievements,
+    alumni: rawSetAlumni,
+    audit_logs: rawSetAuditLogs,
+    notifications: rawSetNotifications
+  });
+
+  const stateRefs = useRef({
+    settings,
+    profile,
+    divisions,
+    periods,
+    members,
+    programs,
+    activities,
+    act_regs: activityRegistrations,
+    mem_regs: memberRegistrations,
+    news,
+    gallery,
+    diklatsar: diklatsarEvents,
+    achievements,
+    alumni,
+    audit_logs: auditLogs,
+    notifications
+  });
+
+  stateRefs.current = {
+    settings,
+    profile,
+    divisions,
+    periods,
+    members,
+    programs,
+    activities,
+    act_regs: activityRegistrations,
+    mem_regs: memberRegistrations,
+    news,
+    gallery,
+    diklatsar: diklatsarEvents,
+    achievements,
+    alumni,
+    audit_logs: auditLogs,
+    notifications
+  };
 
   // Navigation State
   const [currentSection, setCurrentSection] = useState(() => {
@@ -292,11 +414,7 @@ export const DataProvider = ({ children }) => {
     const handleHashChange = () => {
       if (typeof window !== 'undefined') {
         const hash = window.location.hash.replace('#', '').trim();
-        if (hash) {
-          setCurrentSection(hash);
-        } else {
-          setCurrentSection('home');
-        }
+        setCurrentSection(hash || 'home');
       }
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -305,6 +423,7 @@ export const DataProvider = ({ children }) => {
 
   // Admin Authentication State
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(() => {
+    if (typeof window === 'undefined') return false;
     return localStorage.getItem('mapakti_admin_auth') === 'true';
   });
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -320,172 +439,415 @@ export const DataProvider = ({ children }) => {
 
   // Database Sync State
   const [isDbConnected, setIsDbConnected] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncError, setLastSyncError] = useState('');
 
-  // Helper to send updates to Database backend (/api/data)
-  const syncToApi = async (key, data) => {
-    try {
-      const res = await fetch('/api/data', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: JSON.stringify({ key, data })
-      });
-      if (res.ok) {
-        setIsDbConnected(true);
-      }
-    } catch (e) {
-      // Quiet fallback when offline or local without server
+  // Keep document title and SEO meta tags synced with settings
+  useEffect(() => {
+    if (typeof document === 'undefined' || !settings) return;
+    if (settings.metaTitle) {
+      document.title = settings.metaTitle;
     }
-  };
+    const descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta && settings.metaDescription) {
+      descMeta.setAttribute('content', settings.metaDescription);
+    }
+    const keyMeta = document.querySelector('meta[name="keywords"]');
+    if (keyMeta && settings.metaKeywords) {
+      keyMeta.setAttribute('content', settings.metaKeywords);
+    }
+  }, [settings?.metaTitle, settings?.metaDescription, settings?.metaKeywords]);
+
+  // Toast Notification System
+  const addToast = useCallback(({ type = 'info', title, message }) => {
+    const id = Date.now() + Math.random().toString(36).substring(2, 6);
+    setToasts((prev) => [...prev, { id, type, title, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const removeToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Broadcast update to all other open tabs in the same browser immediately
+  const broadcastUpdate = useCallback((key, data, updatedAt) => {
+    if (typeof window === 'undefined') return;
+    const payload = {
+      type: 'COLLECTION_UPDATED',
+      key,
+      data,
+      updatedAt,
+      senderId: tabIdRef.current
+    };
+    try {
+      if (broadcastChannelRef.current) {
+        broadcastChannelRef.current.postMessage(payload);
+      }
+    } catch (e) {}
+
+    // Fallback ping via localStorage for browsers without BroadcastChannel
+    try {
+      localStorage.setItem(
+        SYNC_PING_KEY,
+        JSON.stringify({
+          key,
+          updatedAt,
+          senderId: tabIdRef.current,
+          nonce: Math.random().toString(36).slice(2, 7)
+        })
+      );
+    } catch (e) {}
+  }, []);
+
+  // Send collection update to backend API (/api/data) and track sync status
+  const syncToApi = useCallback(
+    async (key, data, requestUpdatedAt) => {
+      inFlightSyncsRef.current[key] = (inFlightSyncsRef.current[key] || 0) + 1;
+      setIsSyncing(true);
+
+      try {
+        const res = await fetch('/api/data', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify({ key, data })
+        });
+
+        let resData = null;
+        try {
+          resData = await res.json();
+        } catch (parseErr) {}
+
+        if (res.ok && resData?.ok === true) {
+          setIsDbConnected(true);
+          setLastSyncError('');
+          // Clear pending flag only if no newer local edit superseded this request
+          if (!requestUpdatedAt || (localUpdatedAtRef.current[key] || 0) <= requestUpdatedAt) {
+            clearPendingSyncFlag(key);
+          }
+          return true;
+        }
+
+        const errMsg =
+          res.status === 413
+            ? 'Ukuran data/foto melebihi batas kirim server (maks ~4.5 MB). Kurangi jumlah atau ukuran foto.'
+            : resData?.message || resData?.error || `HTTP ${res.status}`;
+
+        setIsDbConnected(false);
+        setLastSyncError(errMsg);
+
+        if (key !== 'audit_logs' && key !== 'notifications' && (res.status >= 400 || resData?.offline === false)) {
+          addToast({
+            type: 'error',
+            title: 'Sinkronisasi Server Gagal',
+            message: `Perubahan tersimpan di browser ini, tetapi gagal dikirim ke server: ${errMsg}`
+          });
+        }
+        return false;
+      } catch (e) {
+        setIsDbConnected(false);
+        setLastSyncError(e.message || 'Gagal menghubungi server');
+        return false;
+      } finally {
+        inFlightSyncsRef.current[key] = Math.max(0, (inFlightSyncsRef.current[key] || 1) - 1);
+        const anyInFlight = Object.values(inFlightSyncsRef.current).some((count) => count > 0);
+        if (!anyInFlight) {
+          setIsSyncing(false);
+        }
+      }
+    },
+    [addToast]
+  );
+
+  // Unified state updater: updates React state + localStorage/IDB + other tabs + backend API immediately
+  const applyCollectionUpdate = useCallback(
+    (key, updater) => {
+      const prev = stateRefs.current[key];
+      const rawNext = typeof updater === 'function' ? updater(prev) : updater;
+      const nextValue = normalizeCollection(key, rawNext, COLLECTION_DEFAULTS[key]);
+      const updatedAt = Date.now();
+
+      stateRefs.current[key] = nextValue;
+      rawSettersRef.current[key](nextValue);
+
+      localUpdatedAtRef.current[key] = updatedAt;
+      setPendingSyncFlag(key, updatedAt);
+      safeSetStorage(key, nextValue);
+      broadcastUpdate(key, nextValue, updatedAt);
+      syncToApi(key, nextValue, updatedAt);
+
+      return nextValue;
+    },
+    [broadcastUpdate, safeSetStorage, syncToApi]
+  );
+
+  // Exposed collection setters & update* helpers (all guarantee immediate persistence & sync)
+  const setSettings = useCallback((u) => applyCollectionUpdate('settings', u), [applyCollectionUpdate]);
+  const updateSettings = setSettings;
+  const setProfile = useCallback((u) => applyCollectionUpdate('profile', u), [applyCollectionUpdate]);
+  const updateProfile = setProfile;
+  const setDivisions = useCallback((u) => applyCollectionUpdate('divisions', u), [applyCollectionUpdate]);
+  const setPeriods = useCallback((u) => applyCollectionUpdate('periods', u), [applyCollectionUpdate]);
+  const updatePeriods = setPeriods;
+  const setMembers = useCallback((u) => applyCollectionUpdate('members', u), [applyCollectionUpdate]);
+  const updateMembers = setMembers;
+  const setPrograms = useCallback((u) => applyCollectionUpdate('programs', u), [applyCollectionUpdate]);
+  const setActivities = useCallback((u) => applyCollectionUpdate('activities', u), [applyCollectionUpdate]);
+  const setActivityRegistrations = useCallback((u) => applyCollectionUpdate('act_regs', u), [applyCollectionUpdate]);
+  const setMemberRegistrations = useCallback((u) => applyCollectionUpdate('mem_regs', u), [applyCollectionUpdate]);
+  const setNews = useCallback((u) => applyCollectionUpdate('news', u), [applyCollectionUpdate]);
+  const setGallery = useCallback((u) => applyCollectionUpdate('gallery', u), [applyCollectionUpdate]);
+  const updateGallery = setGallery;
+  const setDiklatsarEvents = useCallback((u) => applyCollectionUpdate('diklatsar', u), [applyCollectionUpdate]);
+  const updateDiklatsar = setDiklatsarEvents;
+  const setAchievements = useCallback((u) => applyCollectionUpdate('achievements', u), [applyCollectionUpdate]);
+  const setAlumni = useCallback((u) => applyCollectionUpdate('alumni', u), [applyCollectionUpdate]);
+  const setAuditLogs = useCallback((u) => applyCollectionUpdate('audit_logs', u), [applyCollectionUpdate]);
+  const setNotifications = useCallback((u) => applyCollectionUpdate('notifications', u), [applyCollectionUpdate]);
+
+  // Fetch latest data from Database (/api/data) without caching
+  const refreshFromDb = useCallback(
+    async ({ force = false } = {}) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAtRef.current < 2500) {
+        return false;
+      }
+      lastRefreshAtRef.current = now;
+
+      try {
+        const res = await fetch(`/api/data?_t=${now}`, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache'
+          }
+        });
+
+        if (!res.ok) {
+          console.warn('[MAPAKTI] /api/data returned', res.status);
+          return false;
+        }
+
+        const resData = await res.json();
+        if (!resData || !resData.ok || !resData.data) {
+          setIsDbConnected(false);
+          return false;
+        }
+
+        const d = resData.data;
+        serverHydratedRef.current = true;
+        setIsDbConnected(true);
+        setLastSyncError('');
+
+        for (const key of COLLECTION_KEYS) {
+          const isPending = getPendingSyncFlag(key);
+          const inFlight = (inFlightSyncsRef.current[key] || 0) > 0;
+
+          if (isPending || inFlight) {
+            // Protect unsynced local edits and retry pushing to server if not currently in-flight
+            if (isPending && !inFlight) {
+              syncToApi(key, stateRefs.current[key], localUpdatedAtRef.current[key] || Date.now());
+            }
+            continue;
+          }
+
+          const serverVal = d[key];
+          if (serverVal === undefined || serverVal === null) continue;
+          if (key === 'settings' && (typeof serverVal !== 'object' || Object.keys(serverVal).length === 0)) continue;
+
+          let nextVal = normalizeCollection(key, serverVal, COLLECTION_DEFAULTS[key]);
+
+          if (key === 'settings') {
+            let localAcc = stateRefs.current.settings?.adminAccount;
+            if (!localAcc?.isCustom && typeof window !== 'undefined') {
+              try {
+                const rawAcc = localStorage.getItem('mapakti_admin_account');
+                if (rawAcc) localAcc = JSON.parse(rawAcc);
+              } catch (e) {}
+            }
+
+            if (localAcc?.isCustom && !nextVal.adminAccount?.isCustom) {
+              nextVal = { ...nextVal, adminAccount: localAcc };
+              syncToApi('settings', nextVal, Date.now());
+            }
+          }
+
+          // Skip React state update if data is unchanged
+          let isSame = false;
+          try {
+            isSame = JSON.stringify(stateRefs.current[key]) === JSON.stringify(nextVal);
+          } catch (e) {}
+
+          if (!isSame) {
+            stateRefs.current[key] = nextVal;
+            rawSettersRef.current[key](nextVal);
+            safeSetStorage(key, nextVal);
+          }
+        }
+
+        return true;
+      } catch (err) {
+        return false;
+      }
+    },
+    [safeSetStorage, syncToApi]
+  );
 
   // Initial hydrate from Database via /api/data
   useEffect(() => {
+    refreshFromDb({ force: true });
+  }, [refreshFromDb]);
+
+  // Recover from IndexedDB only for pending unsynced edits or empty localStorage cache
+  useEffect(() => {
     let active = true;
-    async function loadFromDb() {
-      try {
-        const res = await fetch('/api/data');
-        if (!res.ok) {
-          console.warn('[MAPAKTI] /api/data returned', res.status, '- fallback to localStorage');
-          isHydratedRef.current = true;
-          return;
+    async function restoreFromIdbIfNeeded() {
+      const idbKeys = ['members', 'diklatsar', 'periods', 'gallery', 'profile', 'settings'];
+      for (const key of idbKeys) {
+        if (!active) return;
+        const isPending = getPendingSyncFlag(key);
+        let hasLocalStorage = false;
+        try {
+          hasLocalStorage = localStorage.getItem(`mapakti_${key}`) !== null;
+        } catch (e) {}
+
+        // Only restore from IDB if localStorage missed it (quota) or there is an unsynced local edit
+        if (!isPending && (hasLocalStorage || serverHydratedRef.current)) {
+          continue;
         }
-        const resData = await res.json();
-        if (active && resData && resData.ok && resData.data) {
-          const d = resData.data;
-          if (d.settings && typeof d.settings === 'object') {
-            setSettings((prev) => {
-              let localAcc = prev?.adminAccount;
-              if (!localAcc?.isCustom && typeof window !== 'undefined') {
-                try {
-                  const rawAcc = localStorage.getItem('mapakti_admin_account');
-                  if (rawAcc) localAcc = JSON.parse(rawAcc);
-                } catch (e) {}
-              }
 
-              if (localAcc?.isCustom && !d.settings.adminAccount?.isCustom) {
-                const merged = { ...d.settings, adminAccount: localAcc };
-                syncToApi('settings', merged);
-                return merged;
-              }
+        const idbVal = await idbGet(`mapakti_${key}`);
+        if (!active || idbVal === null || idbVal === undefined) continue;
+        if (Array.isArray(idbVal) && idbVal.length === 0 && !isPending) continue;
+        if (!isPending && serverHydratedRef.current) continue;
 
-              return {
-                ...d.settings,
-                adminAccount: d.settings.adminAccount || localAcc || initialSiteSettings.adminAccount
-              };
-            });
-          }
-          if (d.profile) {
-            if (!d.profile.ethicsPreamble || !d.profile.codeOfEthics || d.profile.codeOfEthics.length <= 3) {
-              d.profile.ethicsTitle = initialProfile.ethicsTitle;
-              d.profile.ethicsPreamble = initialProfile.ethicsPreamble;
-              d.profile.codeOfEthics = initialProfile.codeOfEthics;
-              d.profile.ethicsRatification = initialProfile.ethicsRatification;
-            }
-            if (!d.profile.headerBadge) d.profile.headerBadge = initialProfile.headerBadge;
-            if (!d.profile.title) d.profile.title = initialProfile.title;
-            if (!d.profile.subtitle) d.profile.subtitle = initialProfile.subtitle;
-            if (!d.profile.historyBadge) d.profile.historyBadge = initialProfile.historyBadge;
-            if (!d.profile.historyHeadline) d.profile.historyHeadline = initialProfile.historyHeadline;
-            if (!d.profile.historyShortDesc) d.profile.historyShortDesc = initialProfile.historyShortDesc;
-            if (!d.profile.establishedYear) d.profile.establishedYear = initialProfile.establishedYear;
-            if (!d.profile.campusBase) d.profile.campusBase = initialProfile.campusBase;
-            setProfile(d.profile);
-          }
-          if (d.divisions) setDivisions(d.divisions);
+        const normalized = normalizeCollection(key, idbVal, COLLECTION_DEFAULTS[key]);
+        let isSame = false;
+        try {
+          isSame = JSON.stringify(stateRefs.current[key]) === JSON.stringify(normalized);
+        } catch (e) {}
 
-          // Proteksi anti-overwrite untuk Kepengurusan (Periods)
-          if (d.periods && Array.isArray(d.periods) && !userModifiedCollections.current.has('periods')) {
-            const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_periods_user_edited') === 'true';
-            setPeriods((currentLocal) => {
-              const localHasCustomPhotos = Array.isArray(currentLocal) && currentLocal.some(
-                (p) => p?.groupPhotoUrl && (p.groupPhotoUrl.startsWith('data:image/') || p.groupPhotoUrl.length > 150)
-              );
-              if (localHasCustomPhotos || hasLocalEdits) {
-                syncToApi('periods', currentLocal);
-                return currentLocal;
-              }
-              return d.periods;
-            });
-          }
-
-          // Proteksi anti-overwrite untuk Anggota (Members)
-          if (d.members && Array.isArray(d.members) && !userModifiedCollections.current.has('members')) {
-            const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_members_user_edited') === 'true';
-            setMembers((currentLocal) => {
-              const localHasCustomPhotos = Array.isArray(currentLocal) && currentLocal.some(
-                (m) => m?.photoUrl && (m.photoUrl.startsWith('data:image/') || m.photoUrl.length > 150)
-              );
-              if (localHasCustomPhotos || hasLocalEdits) {
-                if (Array.isArray(currentLocal) && currentLocal.length >= d.members.length) {
-                  // Sinkronkan ke database server agar tidak ada gap data
-                  syncToApi('members', currentLocal);
-                  return currentLocal;
-                }
-              }
-              return d.members;
-            });
-          }
-
-          if (d.programs) setPrograms(d.programs);
-          if (d.activities) setActivities(d.activities);
-          if (d.act_regs) setActivityRegistrations(d.act_regs);
-          if (d.mem_regs) setMemberRegistrations(d.mem_regs);
-          if (d.news) setNews(d.news);
-
-          // Proteksi anti-overwrite untuk Galeri Media
-          if (d.gallery && Array.isArray(d.gallery) && !userModifiedCollections.current.has('gallery')) {
-            const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_gallery_user_edited') === 'true';
-            setGallery((currentLocal) => {
-              const localHasCustomPhotos = Array.isArray(currentLocal) && currentLocal.some(
-                (g) => g?.imageUrl && (g.imageUrl.startsWith('data:image/') || g.imageUrl.length > 150)
-              );
-              if (localHasCustomPhotos || hasLocalEdits) {
-                syncToApi('gallery', currentLocal);
-                return currentLocal;
-              }
-              return d.gallery;
-            });
-          }
-
-          // Proteksi anti-overwrite untuk DIKLATSAR & Galeri Kenangan Angkatan
-          if (d.diklatsar && Array.isArray(d.diklatsar) && !userModifiedCollections.current.has('diklatsar')) {
-            const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_diklatsar_user_edited') === 'true';
-            setDiklatsarEvents((currentLocal) => {
-              const localHasCustomPhotos = Array.isArray(currentLocal) && currentLocal.some(
-                (item) => (Array.isArray(item?.photos) && item.photos.length > 0) || (item?.coverImage && (item.coverImage.startsWith('data:image/') || item.coverImage.length > 150))
-              );
-              if (localHasCustomPhotos || hasLocalEdits) {
-                syncToApi('diklatsar', currentLocal);
-                return currentLocal;
-              }
-              return d.diklatsar;
-            });
-          }
-
-          if (d.achievements) setAchievements(d.achievements);
-          if (d.alumni) setAlumni(d.alumni);
-          if (d.audit_logs) setAuditLogs(d.audit_logs);
-          if (d.notifications) setNotifications(d.notifications);
-          setIsDbConnected(true);
+        if (!isSame) {
+          stateRefs.current[key] = normalized;
+          rawSettersRef.current[key](normalized);
         }
-      } catch (err) {
-        // Fallback to localStorage without breaking UI
-      } finally {
-        if (active) {
-          // Tandai hidrasi selesai agar perubahan setelah ini disinkronkan ke server
-          setTimeout(() => {
-            isHydratedRef.current = true;
-          }, 150);
+
+        if (isPending && (inFlightSyncsRef.current[key] || 0) === 0) {
+          syncToApi(key, normalized, localUpdatedAtRef.current[key] || Date.now());
         }
       }
     }
-    loadFromDb();
-    return () => { active = false; };
-  }, []);
+    restoreFromIdbIfNeeded();
+    return () => {
+      active = false;
+    };
+  }, [syncToApi]);
 
-  // Pembersihan proaktif localStorage saat startup (HANYA log audit lama, tidak pernah menghapus data pengguna atau foto)
+  // Cross-tab instant synchronization (BroadcastChannel + localStorage storage event)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let channel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        broadcastChannelRef.current = channel;
+        channel.onmessage = (event) => {
+          const msg = event?.data;
+          if (!msg || msg.senderId === tabIdRef.current) return;
+
+          if (msg.type === 'FULL_RESET') {
+            refreshFromDb({ force: true });
+            return;
+          }
+
+          if (msg.type === 'COLLECTION_UPDATED' && msg.key && COLLECTION_DEFAULTS[msg.key]) {
+            const normalized = normalizeCollection(msg.key, msg.data, COLLECTION_DEFAULTS[msg.key]);
+            localUpdatedAtRef.current[msg.key] = msg.updatedAt || Date.now();
+            stateRefs.current[msg.key] = normalized;
+            rawSettersRef.current[msg.key](normalized);
+          }
+        };
+      }
+    } catch (e) {}
+
+    const handleStorageEvent = async (e) => {
+      if (e.key !== SYNC_PING_KEY || !e.newValue) return;
+      try {
+        const ping = JSON.parse(e.newValue);
+        if (!ping || ping.senderId === tabIdRef.current || !ping.key || !COLLECTION_DEFAULTS[ping.key]) return;
+
+        let freshData = loadStored(ping.key, null);
+        if (freshData === null) {
+          const fromIdb = await idbGet(`mapakti_${ping.key}`);
+          if (fromIdb !== null && fromIdb !== undefined) {
+            freshData = normalizeCollection(ping.key, fromIdb, COLLECTION_DEFAULTS[ping.key]);
+          }
+        }
+        if (freshData !== null && freshData !== undefined) {
+          localUpdatedAtRef.current[ping.key] = ping.updatedAt || Date.now();
+          stateRefs.current[ping.key] = freshData;
+          rawSettersRef.current[ping.key](freshData);
+        }
+      } catch (err) {}
+    };
+
+    window.addEventListener('storage', handleStorageEvent);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageEvent);
+      if (channel) {
+        try {
+          channel.close();
+        } catch (e) {}
+        broadcastChannelRef.current = null;
+      }
+    };
+  }, [loadStored, refreshFromDb]);
+
+  // Refresh from DB when tab gains focus / becomes visible, or periodically on public view
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromDb({ force: false });
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible' && !isAdminMode) {
+        refreshFromDb({ force: false });
+      }
+    }, 15000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(intervalId);
+    };
+  }, [isAdminMode, refreshFromDb]);
+
+  // Refresh when exiting Admin mode to Public view so all displayed data is verified fresh
+  const prevAdminModeRef = useRef(isAdminMode);
+  useEffect(() => {
+    if (prevAdminModeRef.current && !isAdminMode) {
+      refreshFromDb({ force: true });
+    }
+    prevAdminModeRef.current = isAdminMode;
+  }, [isAdminMode, refreshFromDb]);
+
+  // Pembersihan proaktif localStorage saat startup (HANYA log audit lama)
   useEffect(() => {
     if (typeof window === 'undefined' || !window.localStorage) return;
     try {
@@ -495,163 +857,34 @@ export const DataProvider = ({ children }) => {
         if (k) totalUsage += (localStorage.getItem(k) || '').length;
       }
       if (totalUsage > 2500000) {
-        console.warn(`[MAPAKTI Storage] Cache localStorage cukup besar (${(totalUsage / 1024 / 1024).toFixed(2)} MB). Mengosongkan riwayat log audit lama...`);
+        console.warn(
+          `[MAPAKTI Storage] Cache localStorage cukup besar (${(totalUsage / 1024 / 1024).toFixed(2)} MB). Mengosongkan riwayat log audit lama...`
+        );
         localStorage.removeItem('mapakti_audit_logs');
         localStorage.removeItem('mapakti_notifications');
       }
     } catch (e) {}
   }, []);
 
-  // Restorasi asinkron dari IndexedDB untuk SEMUA koleksi (kebal limit quota dan anti-reset)
-  useEffect(() => {
-    let active = true;
-    async function restoreAllFromIdb() {
-      try {
-        // 1. Members
-        const idbMembers = await idbGet('mapakti_members');
-        if (active && Array.isArray(idbMembers) && idbMembers.length > 0) {
-          const idbHasPhotos = idbMembers.some((m) => m?.photoUrl && (m.photoUrl.startsWith('data:image/') || m.photoUrl.length > 150));
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_members_user_edited') === 'true';
-
-          setMembers((prev) => {
-            if (!Array.isArray(prev) || prev.length < idbMembers.length || idbHasPhotos || hasLocalEdits) {
-              userModifiedCollections.current.add('members');
-              return idbMembers;
-            }
-            return prev;
-          });
-        }
-
-        // 2. DIKLATSAR & Galeri Kenangan Angkatan
-        const idbDiklatsar = await idbGet('mapakti_diklatsar');
-        if (active && Array.isArray(idbDiklatsar) && idbDiklatsar.length > 0) {
-          const idbHasPhotos = idbDiklatsar.some((d) => 
-            (Array.isArray(d?.photos) && d.photos.length > 0) || 
-            (d?.coverImage && (d.coverImage.startsWith('data:image/') || d.coverImage.length > 150))
-          );
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_diklatsar_user_edited') === 'true';
-
-          setDiklatsarEvents((prev) => {
-            if (!Array.isArray(prev) || prev.length < idbDiklatsar.length || idbHasPhotos || hasLocalEdits) {
-              userModifiedCollections.current.add('diklatsar');
-              return idbDiklatsar;
-            }
-            return prev;
-          });
-        }
-
-        // 3. Periods (Kepengurusan & Foto Bersama)
-        const idbPeriods = await idbGet('mapakti_periods');
-        if (active && Array.isArray(idbPeriods) && idbPeriods.length > 0) {
-          const idbHasPhotos = idbPeriods.some((p) => 
-            p?.groupPhotoUrl && (p.groupPhotoUrl.startsWith('data:image/') || p.groupPhotoUrl.length > 150)
-          );
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_periods_user_edited') === 'true';
-
-          setPeriods((prev) => {
-            if (!Array.isArray(prev) || prev.length < idbPeriods.length || idbHasPhotos || hasLocalEdits) {
-              userModifiedCollections.current.add('periods');
-              return idbPeriods;
-            }
-            return prev;
-          });
-        }
-
-        // 4. Galeri Foto
-        const idbGallery = await idbGet('mapakti_gallery');
-        if (active && Array.isArray(idbGallery) && idbGallery.length > 0) {
-          const idbHasPhotos = idbGallery.some((g) => g?.imageUrl && (g.imageUrl.startsWith('data:image/') || g.imageUrl.length > 150));
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_gallery_user_edited') === 'true';
-
-          setGallery((prev) => {
-            if (!Array.isArray(prev) || prev.length < idbGallery.length || idbHasPhotos || hasLocalEdits) {
-              userModifiedCollections.current.add('gallery');
-              return idbGallery;
-            }
-            return prev;
-          });
-        }
-
-        // 5. Profil & Kilas Sejarah
-        const idbProfile = await idbGet('mapakti_profile');
-        if (active && idbProfile && typeof idbProfile === 'object') {
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_profile_user_edited') === 'true';
-          if (hasLocalEdits || idbProfile.historyHeadline) {
-            userModifiedCollections.current.add('profile');
-            setProfile(idbProfile);
-          }
-        }
-
-        // 6. Pengaturan Situs & Akun
-        const idbSettings = await idbGet('mapakti_settings');
-        if (active && idbSettings && typeof idbSettings === 'object') {
-          const hasLocalEdits = typeof window !== 'undefined' && localStorage.getItem('mapakti_settings_user_edited') === 'true';
-          if (hasLocalEdits || idbSettings.adminAccount?.isCustom) {
-            userModifiedCollections.current.add('settings');
-            setSettings(idbSettings);
-          }
-        }
-      } catch (e) {
-        console.warn('[MAPAKTI IDB] Restorasi gagal:', e);
-      } finally {
-        if (active) {
-          setTimeout(() => {
-            isHydratedRef.current = true;
-          }, 150);
-        }
-      }
-    }
-    restoreAllFromIdb();
-    return () => { active = false; };
-  }, []);
-
-  // Auto-sync state to localStorage and Database (hanya aktif setelah hidrasi selesai, mencegah overwrite saat refresh atau mount awal)
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('settings', settings); syncToApi('settings', settings); } }, [settings]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('profile', profile); syncToApi('profile', profile); } }, [profile]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('divisions', divisions); syncToApi('divisions', divisions); } }, [divisions]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('periods', periods); syncToApi('periods', periods); } }, [periods]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('members', members); syncToApi('members', members); } }, [members]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('programs', programs); syncToApi('programs', programs); } }, [programs]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('activities', activities); syncToApi('activities', activities); } }, [activities]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('act_regs', activityRegistrations); syncToApi('act_regs', activityRegistrations); } }, [activityRegistrations]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('mem_regs', memberRegistrations); syncToApi('mem_regs', memberRegistrations); } }, [memberRegistrations]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('news', news); syncToApi('news', news); } }, [news]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('gallery', gallery); syncToApi('gallery', gallery); } }, [gallery]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('diklatsar', diklatsarEvents); syncToApi('diklatsar', diklatsarEvents); } }, [diklatsarEvents]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('achievements', achievements); syncToApi('achievements', achievements); } }, [achievements]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('alumni', alumni); syncToApi('alumni', alumni); } }, [alumni]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('audit_logs', auditLogs); syncToApi('audit_logs', auditLogs); } }, [auditLogs]);
-  useEffect(() => { if (isHydratedRef.current) { safeSetStorage('notifications', notifications); syncToApi('notifications', notifications); } }, [notifications]);
-
-  // Toast Notification System
-  const addToast = ({ type = 'info', title, message }) => {
-    const id = Date.now() + Math.random().toString(36).substring(2, 6);
-    setToasts((prev) => [...prev, { id, type, title, message }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  };
-
-  const removeToast = (id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
   // Audit Logging (FR-20)
-  const addAuditLog = (action, module, details) => {
-    const newLog = {
-      id: `log-${Date.now()}`,
-      timestamp: new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }),
-      user: settings.adminAccount?.email || 'admin@mapakti.tegal',
-      action,
-      module,
-      details
-    };
-    setAuditLogs((prev) => [newLog, ...prev].slice(0, 50));
-  };
+  const addAuditLog = useCallback(
+    (action, module, details) => {
+      const currentSettings = stateRefs.current.settings;
+      const newLog = {
+        id: `log-${Date.now()}`,
+        timestamp: new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }),
+        user: currentSettings?.adminAccount?.email || 'admin@mapakti.tegal',
+        action,
+        module,
+        details
+      };
+      setAuditLogs((prev) => [newLog, ...prev].slice(0, 50));
+    },
+    [setAuditLogs]
+  );
 
   // Admin Authentication handlers (FR-20)
   const loginAdmin = (email, password) => {
-    // Ambil akun admin aktif: prioritas dari state settings, lalu fallback ke localStorage
     let activeAccount = settings?.adminAccount;
     if (!activeAccount?.password && typeof window !== 'undefined') {
       try {
@@ -666,9 +899,7 @@ export const DataProvider = ({ children }) => {
     const cleanEmail = email?.trim().toLowerCase();
     const cleanPass = password?.trim();
 
-    // HANYA COCOKKAN DENGAN KREDENSIAL YANG SEDANG AKTIF SAAT INI!
-    // KATA SANDI LAMA TIDAK BOLEH BISA DIGUNAKAN LAGI SAMA SEKALI!
-    const isMatch = (cleanEmail === configuredEmail && cleanPass === configuredPassword);
+    const isMatch = cleanEmail === configuredEmail && cleanPass === configuredPassword;
 
     if (isMatch) {
       setIsAdminAuthenticated(true);
@@ -705,7 +936,6 @@ export const DataProvider = ({ children }) => {
     const configuredPassword = (activeAccount?.password || 'MAPAKTI17JULI').trim();
     const cleanCurrentPass = currentPassword?.trim();
 
-    // Verifikasi kata sandi saat ini: wajib sama persis dengan kata sandi yang sedang aktif
     if (cleanCurrentPass !== configuredPassword) {
       return { success: false, message: 'Kata sandi saat ini yang Anda masukkan salah.' };
     }
@@ -739,21 +969,17 @@ export const DataProvider = ({ children }) => {
       updatedAt: nowFormatted
     };
 
-    const updatedSettings = {
-      ...settings,
-      adminAccount: updatedAccount
-    };
-
-    setSettings(updatedSettings);
-
-    // Simpan seketika ke LocalStorage untuk memastikan sesi browser langsung terupdate
-    safeSetStorage('settings', updatedSettings);
     safeSetStorage('admin_account', updatedAccount);
+    setSettings((prev) => ({
+      ...prev,
+      adminAccount: updatedAccount
+    }));
 
-    // Sinkronkan ke database server backend
-    syncToApi('settings', updatedSettings);
-
-    addAuditLog('UPDATE', 'Keamanan Akun', `Kata sandi administrator diperbarui (Email: ${cleanEmail}). Kredensial lama dinonaktifkan.`);
+    addAuditLog(
+      'UPDATE',
+      'Keamanan Akun',
+      `Kata sandi administrator diperbarui (Email: ${cleanEmail}). Kredensial lama dinonaktifkan.`
+    );
     addToast({
       type: 'success',
       title: 'Kata Sandi Diperbarui',
@@ -790,7 +1016,6 @@ export const DataProvider = ({ children }) => {
 
     setMemberRegistrations((prev) => [newReg, ...prev]);
 
-    // Dashboard Notification (FR-19)
     const newNotif = {
       id: `notif-${Date.now()}`,
       title: 'Pendaftaran Anggota Baru',
@@ -838,15 +1063,12 @@ export const DataProvider = ({ children }) => {
     };
 
     setActivityRegistrations((prev) => [newActReg, ...prev]);
-
-    // Update count in activity
     setActivities((prev) =>
       prev.map((act) =>
         act.id === activityId ? { ...act, registeredCount: (act.registeredCount || 0) + 1 } : act
       )
     );
 
-    // Dashboard Notification (FR-19)
     const newNotif = {
       id: `notif-${Date.now()}`,
       title: 'Peserta Kegiatan Baru',
@@ -868,169 +1090,83 @@ export const DataProvider = ({ children }) => {
     return true;
   };
 
-  // Update and Persist Members with Immediate Storage & Cloud Sync
-  const updateMembers = (updater) => {
-    userModifiedCollections.current.add('members');
-    setMembers((prev) => {
-      const nextMembers = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('members', nextMembers);
-      try {
-        localStorage.setItem('mapakti_members_user_edited', 'true');
-        localStorage.setItem('mapakti_members_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('members', nextMembers);
-      return nextMembers;
-    });
-  };
-
-  // Update and Persist DIKLATSAR & Galeri Kenangan Angkatan with Immediate Storage & Cloud Sync
-  const updateDiklatsar = (updater) => {
-    userModifiedCollections.current.add('diklatsar');
-    setDiklatsarEvents((prev) => {
-      const nextDiklatsar = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('diklatsar', nextDiklatsar);
-      try {
-        localStorage.setItem('mapakti_diklatsar_user_edited', 'true');
-        localStorage.setItem('mapakti_diklatsar_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('diklatsar', nextDiklatsar);
-      return nextDiklatsar;
-    });
-  };
-
-  // Update and Persist Periods (Kepengurusan & Foto Pengurus) with Immediate Storage & Cloud Sync
-  const updatePeriods = (updater) => {
-    userModifiedCollections.current.add('periods');
-    setPeriods((prev) => {
-      const nextPeriods = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('periods', nextPeriods);
-      try {
-        localStorage.setItem('mapakti_periods_user_edited', 'true');
-        localStorage.setItem('mapakti_periods_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('periods', nextPeriods);
-      return nextPeriods;
-    });
-  };
-
-  // Update and Persist Gallery with Immediate Storage & Cloud Sync
-  const updateGallery = (updater) => {
-    userModifiedCollections.current.add('gallery');
-    setGallery((prev) => {
-      const nextGallery = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('gallery', nextGallery);
-      try {
-        localStorage.setItem('mapakti_gallery_user_edited', 'true');
-        localStorage.setItem('mapakti_gallery_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('gallery', nextGallery);
-      return nextGallery;
-    });
-  };
-
-  // Update and Persist Profile & Kilas Sejarah with Immediate Storage & Cloud Sync
-  const updateProfile = (updater) => {
-    userModifiedCollections.current.add('profile');
-    setProfile((prev) => {
-      const nextProfile = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('profile', nextProfile);
-      try {
-        localStorage.setItem('mapakti_profile_user_edited', 'true');
-        localStorage.setItem('mapakti_profile_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('profile', nextProfile);
-      return nextProfile;
-    });
-  };
-
-  // Update and Persist Settings with Immediate Storage & Cloud Sync
-  const updateSettings = (updater) => {
-    userModifiedCollections.current.add('settings');
-    setSettings((prev) => {
-      const nextSettings = typeof updater === 'function' ? updater(prev) : updater;
-      safeSetStorage('settings', nextSettings);
-      try {
-        localStorage.setItem('mapakti_settings_user_edited', 'true');
-        localStorage.setItem('mapakti_settings_updated_at', String(Date.now()));
-      } catch (e) {}
-      syncToApi('settings', nextSettings);
-      return nextSettings;
-    });
-  };
-
   // Privacy toggles (FR-04, FR-13)
   const toggleMemberPublish = (memberId) => {
+    const target = stateRefs.current.members.find((m) => m.id === memberId);
+    if (!target) return;
+    const nextVal = !target.isPublished;
     updateMembers((prev) =>
-      prev.map((m) => {
-        if (m.id === memberId) {
-          const nextVal = !m.isPublished;
-          addAuditLog('PRIVACY_TOGGLE', 'Data Anggota', `Mengubah status publikasi ${m.name} menjadi ${nextVal ? 'PUBLIK' : 'PRIVAT'}`);
-          addToast({
-            type: 'info',
-            title: 'Status Diperbarui',
-            message: `Data ${m.name} kini berstatus: ${nextVal ? 'Tampil di Publik' : 'Privat (Admin Saja)'}`
-          });
-          return { ...m, isPublished: nextVal };
-        }
-        return m;
-      })
+      prev.map((m) => (m.id === memberId ? { ...m, isPublished: nextVal } : m))
     );
+    addAuditLog(
+      'PRIVACY_TOGGLE',
+      'Data Anggota',
+      `Mengubah status publikasi ${target.name} menjadi ${nextVal ? 'PUBLIK' : 'PRIVAT'}`
+    );
+    addToast({
+      type: 'info',
+      title: 'Status Diperbarui',
+      message: `Data ${target.name} kini berstatus: ${nextVal ? 'Tampil di Publik' : 'Privat (Admin Saja)'}`
+    });
   };
 
   const toggleAlumniPublish = (alumniId) => {
+    const target = stateRefs.current.alumni.find((a) => a.id === alumniId);
+    if (!target) return;
+    const nextVal = !target.isPublished;
     setAlumni((prev) =>
-      prev.map((a) => {
-        if (a.id === alumniId) {
-          const nextVal = !a.isPublished;
-          addAuditLog('PRIVACY_TOGGLE', 'Data Alumni', `Mengubah status publikasi alumni ${a.name} menjadi ${nextVal ? 'PUBLIK' : 'PRIVAT'}`);
-          addToast({
-            type: 'info',
-            title: 'Status Diperbarui',
-            message: `Alumni ${a.name} kini berstatus: ${nextVal ? 'Tampil di Publik' : 'Privat'}`
-          });
-          return { ...a, isPublished: nextVal };
-        }
-        return a;
-      })
+      prev.map((a) => (a.id === alumniId ? { ...a, isPublished: nextVal } : a))
     );
+    addAuditLog(
+      'PRIVACY_TOGGLE',
+      'Data Alumni',
+      `Mengubah status publikasi alumni ${target.name} menjadi ${nextVal ? 'PUBLIK' : 'PRIVAT'}`
+    );
+    addToast({
+      type: 'info',
+      title: 'Status Diperbarui',
+      message: `Alumni ${target.name} kini berstatus: ${nextVal ? 'Tampil di Publik' : 'Privat'}`
+    });
   };
 
   // Activity open/close toggle (FR-08)
   const toggleActivityRegistration = (activityId) => {
+    const target = stateRefs.current.activities.find((act) => act.id === activityId);
+    if (!target) return;
+    const nextState = !target.isRegistrationOpen;
     setActivities((prev) =>
-      prev.map((act) => {
-        if (act.id === activityId) {
-          const nextState = !act.isRegistrationOpen;
-          addAuditLog('UPDATE', 'Kegiatan & Ekspedisi', `Status pendaftaran ${act.name} diubah menjadi ${nextState ? 'DIBUKA' : 'DITUTUP'}`);
-          addToast({
-            type: 'info',
-            title: 'Pendaftaran Diperbarui',
-            message: `Pendaftaran untuk "${act.name}" kini ${nextState ? 'DIBUKA' : 'DITUTUP'}`
-          });
-          return { ...act, isRegistrationOpen: nextState };
-        }
-        return act;
-      })
+      prev.map((act) => (act.id === activityId ? { ...act, isRegistrationOpen: nextState } : act))
     );
+    addAuditLog(
+      'UPDATE',
+      'Kegiatan & Ekspedisi',
+      `Status pendaftaran ${target.name} diubah menjadi ${nextState ? 'DIBUKA' : 'DITUTUP'}`
+    );
+    addToast({
+      type: 'info',
+      title: 'Pendaftaran Diperbarui',
+      message: `Pendaftaran untuk "${target.name}" kini ${nextState ? 'DIBUKA' : 'DITUTUP'}`
+    });
   };
 
   // News draft toggle (FR-09)
   const toggleNewsDraft = (newsId) => {
+    const target = stateRefs.current.news.find((item) => item.id === newsId);
+    if (!target) return;
+    const nextDraft = !target.isDraft;
     setNews((prev) =>
-      prev.map((item) => {
-        if (item.id === newsId) {
-          const nextDraft = !item.isDraft;
-          addAuditLog('UPDATE', 'Berita & Publikasi', `Mengubah berita "${item.title}" menjadi ${nextDraft ? 'DRAFT' : 'PUBLISHED'}`);
-          addToast({
-            type: 'info',
-            title: 'Status Berita Diperbarui',
-            message: `Berita "${item.title}" kini berstatus: ${nextDraft ? 'Draft (Belum Publik)' : 'Published (Tayang Publik)'}`
-          });
-          return { ...item, isDraft: nextDraft };
-        }
-        return item;
-      })
+      prev.map((item) => (item.id === newsId ? { ...item, isDraft: nextDraft } : item))
     );
+    addAuditLog(
+      'UPDATE',
+      'Berita & Publikasi',
+      `Mengubah berita "${target.title}" menjadi ${nextDraft ? 'DRAFT' : 'PUBLISHED'}`
+    );
+    addToast({
+      type: 'info',
+      title: 'Status Berita Diperbarui',
+      message: `Berita "${target.title}" kini berstatus: ${nextDraft ? 'Draft (Belum Publik)' : 'Published (Tayang Publik)'}`
+    });
   };
 
   // Notification read marker (FR-19)
@@ -1045,7 +1181,7 @@ export const DataProvider = ({ children }) => {
     addToast({ type: 'info', title: 'Notifikasi', message: 'Semua notifikasi ditandai telah dibaca.' });
   };
 
-  // Backup & Restore Database Simulation (FR-21)
+  // Backup & Restore Database (FR-21)
   const exportBackupJson = () => {
     const backupData = {
       exportDate: new Date().toISOString(),
@@ -1114,7 +1250,7 @@ export const DataProvider = ({ children }) => {
       addToast({
         type: 'success',
         title: 'Pemulihan Berhasil',
-        message: 'Data organisasi berhasil dipulihkan dari cadangan.'
+        message: 'Data organisasi berhasil dipulihkan dan disinkronkan ke database.'
       });
       return true;
     } catch (err) {
@@ -1130,51 +1266,34 @@ export const DataProvider = ({ children }) => {
   const resetToFactoryDefaults = async () => {
     if (window.confirm('Apakah Anda yakin ingin mereset seluruh data kembali ke setelan default awal?')) {
       localStorage.clear();
-      setSettings(initialSiteSettings);
-      setProfile(initialProfile);
-      setDivisions(initialDivisions);
-      setPeriods(initialPeriods);
-      setMembers(initialMembers);
-      setPrograms(initialWorkPrograms);
-      setActivities(initialActivities);
-      setActivityRegistrations(initialActivityRegistrations);
-      setMemberRegistrations(initialMemberRegistrations);
-      setNews(initialNews);
-      setGallery(initialGallery);
-      setDiklatsarEvents(initialDiklatsarEvents);
-      setAchievements(initialAchievements);
-      setAlumni(initialAlumni);
-      setAuditLogs(initialAuditLogs);
-      setNotifications(initialNotifications);
+
+      for (const key of COLLECTION_KEYS) {
+        const defVal = COLLECTION_DEFAULTS[key];
+        stateRefs.current[key] = defVal;
+        rawSettersRef.current[key](defVal);
+        safeSetStorage(key, defVal);
+      }
 
       try {
-        await fetch('/api/data', {
+        const res = await fetch('/api/data', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            updates: {
-              settings: initialSiteSettings,
-              profile: initialProfile,
-              divisions: initialDivisions,
-              periods: initialPeriods,
-              members: initialMembers,
-              programs: initialWorkPrograms,
-              activities: initialActivities,
-              act_regs: initialActivityRegistrations,
-              mem_regs: initialMemberRegistrations,
-              news: initialNews,
-              gallery: initialGallery,
-              diklatsar: initialDiklatsarEvents,
-              achievements: initialAchievements,
-              alumni: initialAlumni,
-              audit_logs: initialAuditLogs,
-              notifications: initialNotifications
-            }
-          })
+          body: JSON.stringify({ updates: COLLECTION_DEFAULTS })
         });
+        const resJson = await res.json().catch(() => null);
+        if (res.ok && resJson?.ok) {
+          setIsDbConnected(true);
+        }
       } catch (e) {
         console.warn('Failed to reset backend database:', e);
       }
+
+      try {
+        if (broadcastChannelRef.current) {
+          broadcastChannelRef.current.postMessage({ type: 'FULL_RESET', senderId: tabIdRef.current });
+        }
+      } catch (e) {}
 
       addToast({
         type: 'info',
@@ -1205,8 +1324,11 @@ export const DataProvider = ({ children }) => {
         auditLogs, setAuditLogs,
         notifications, setNotifications,
 
-        // Database status
+        // Database status & sync helpers
         isDbConnected,
+        isSyncing,
+        lastSyncError,
+        refreshFromDb,
 
         // Navigation
         currentSection, setCurrentSection,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import {
   UserPlus,
@@ -16,59 +16,72 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 
+const buildRegForm = (settings) => ({
+  registrationIsOpen: settings.registrationIsOpen !== false,
+  registrationTitle: settings.registrationTitle || 'Pendaftaran Calon Anggota & DIKLATSAR MAPAKTI',
+  registrationSubtitle:
+    settings.registrationSubtitle ||
+    'Terbuka bagi seluruh mahasiswa aktif Universitas Pancasakti Tegal yang bertekad menempa diri di kawah candradimuka pecinta alam.',
+  registrationGformUrl: settings.registrationGformUrl || 'https://forms.gle/mapakti-diklatsar-reg',
+  registrationGuideText:
+    settings.registrationGuideText ||
+    'Silakan isi formulir online resmi melalui Google Form berikut ini, kemudian konfirmasikan ke salah satu kontak narahubung (Contact Person) panitia penerimaan.',
+  registrationContactPersons:
+    settings.registrationContactPersons && settings.registrationContactPersons.length > 0
+      ? settings.registrationContactPersons
+      : [
+          {
+            id: 'cp-1',
+            name: 'Bayu Dirgantara',
+            role: 'Ketua Umum MAPAKTI',
+            phone: '085876543210',
+            whatsapp: '6285876543210'
+          },
+          {
+            id: 'cp-2',
+            name: 'Rian Setiawan',
+            role: 'Koordinator Pendaftaran & Diklat',
+            phone: '081234567890',
+            whatsapp: '6281234567890'
+          }
+        ],
+  registrationRequirements:
+    settings.registrationRequirements && settings.registrationRequirements.length > 0
+      ? settings.registrationRequirements
+      : [
+          'Mahasiswa aktif Universitas Pancasakti Tegal (Semua Fakultas & Program Studi)',
+          'Memiliki minat, integritas, dan komitmen tinggi terhadap kelestarian alam dan petualangan alam bebas',
+          'Sehat jasmani dan rohani untuk kegiatan lapangan',
+          'Mengisi formulir pendaftaran resmi melalui Google Form panitia',
+          'Mengikuti seluruh rangkaian pengarahan (Technical Meeting) dan Pendidikan & Latihan Dasar (DIKLATSAR)'
+        ]
+});
+
 export const AdminMemberRegistrations = () => {
   const {
     settings,
-    setSettings,
+    updateSettings,
     memberRegistrations,
     setMemberRegistrations,
     addAuditLog,
     addToast
   } = useData();
 
+  const isDirtyRef = useRef(false);
   // Local Form State
-  const [formData, setFormData] = useState({
-    registrationIsOpen: settings.registrationIsOpen !== false,
-    registrationTitle: settings.registrationTitle || 'Pendaftaran Calon Anggota & DIKLATSAR MAPAKTI',
-    registrationSubtitle:
-      settings.registrationSubtitle ||
-      'Terbuka bagi seluruh mahasiswa aktif Universitas Pancasakti Tegal yang bertekad menempa diri di kawah candradimuka pecinta alam.',
-    registrationGformUrl: settings.registrationGformUrl || 'https://forms.gle/mapakti-diklatsar-reg',
-    registrationGuideText:
-      settings.registrationGuideText ||
-      'Silakan isi formulir online resmi melalui Google Form berikut ini, kemudian konfirmasikan ke salah satu kontak narahubung (Contact Person) panitia penerimaan.',
-    registrationContactPersons:
-      settings.registrationContactPersons && settings.registrationContactPersons.length > 0
-        ? settings.registrationContactPersons
-        : [
-            {
-              id: 'cp-1',
-              name: 'Bayu Dirgantara',
-              role: 'Ketua Umum MAPAKTI',
-              phone: '085876543210',
-              whatsapp: '6285876543210'
-            },
-            {
-              id: 'cp-2',
-              name: 'Rian Setiawan',
-              role: 'Koordinator Pendaftaran & Diklat',
-              phone: '081234567890',
-              whatsapp: '6281234567890'
-            }
-          ],
-    registrationRequirements:
-      settings.registrationRequirements && settings.registrationRequirements.length > 0
-        ? settings.registrationRequirements
-        : [
-            'Mahasiswa aktif Universitas Pancasakti Tegal (Semua Fakultas & Program Studi)',
-            'Memiliki minat, integritas, dan komitmen tinggi terhadap kelestarian alam dan petualangan alam bebas',
-            'Sehat jasmani dan rohani untuk kegiatan lapangan',
-            'Mengisi formulir pendaftaran resmi melalui Google Form panitia',
-            'Mengikuti seluruh rangkaian pengarahan (Technical Meeting) dan Pendidikan & Latihan Dasar (DIKLATSAR)'
-          ]
-  });
+  const [formData, rawSetFormData] = useState(() => buildRegForm(settings));
 
-  const [saving, setSaving] = useState(false);
+  const setFormData = (updater) => {
+    isDirtyRef.current = true;
+    rawSetFormData(updater);
+  };
+
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetFormData(buildRegForm(settings));
+    }
+  }, [settings]);
+
   const [showArchive, setShowArchive] = useState(false);
 
   // Contact Person Management
@@ -126,18 +139,19 @@ export const AdminMemberRegistrations = () => {
 
   // Save Settings
   const handleSave = () => {
-    setSaving(true);
-    setTimeout(() => {
-      setSettings((prev) => ({
-        ...prev,
-        ...formData
-      }));
-      addAuditLog('UPDATE', 'Pengaturan Pendaftaran', 'Memperbarui tautan Google Form dan Narahubung');
-      if (addToast) {
-        addToast('Pengaturan pendaftaran Google Form & Narahubung berhasil disimpan!', 'success');
-      }
-      setSaving(false);
-    }, 400);
+    isDirtyRef.current = false;
+    updateSettings((prev) => ({
+      ...prev,
+      ...formData
+    }));
+    addAuditLog('UPDATE', 'Pengaturan Pendaftaran', 'Memperbarui tautan Google Form dan Narahubung');
+    if (addToast) {
+      addToast({
+        type: 'success',
+        title: 'Pengaturan Disimpan',
+        message: 'Pengaturan pendaftaran Google Form & Narahubung berhasil disimpan dan langsung aktif.'
+      });
+    }
   };
 
   // Clear legacy archive in localStorage if requested
@@ -145,7 +159,9 @@ export const AdminMemberRegistrations = () => {
     if (window.confirm('Hapus seluruh arsip data pendaftaran lama di penyimpanan lokal?')) {
       setMemberRegistrations([]);
       addAuditLog('DELETE', 'Pendaftaran', 'Menghapus arsip pendaftaran lama dari database');
-      if (addToast) addToast('Arsip pendaftaran lama telah dibersihkan.', 'info');
+      if (addToast) {
+        addToast({ type: 'info', title: 'Arsip Dihapus', message: 'Arsip pendaftaran lama telah dibersihkan.' });
+      }
     }
   };
 
@@ -165,11 +181,10 @@ export const AdminMemberRegistrations = () => {
 
         <button
           onClick={handleSave}
-          disabled={saving}
           className="px-6 py-3 rounded-2xl bg-[#F5C400] hover:bg-[#e6b800] text-[#102A56] font-black text-xs uppercase tracking-wider shadow-xl shadow-[#F5C400]/20 flex items-center justify-center gap-2 transition-transform transform active:scale-95"
         >
           <Save className="w-4 h-4" />
-          <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
+          <span>Simpan Pengaturan</span>
         </button>
       </div>
 

@@ -1,13 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import { Users, ShieldCheck, Award, Calendar, ChevronRight, Camera, Maximize2 } from 'lucide-react';
 
 export const ManagementSection = () => {
   const { periods, setLightboxImage } = useData();
+  const userSelectedRef = useRef(false);
   const [selectedPeriodId, setSelectedPeriodId] = useState(() => {
     const active = periods.find((p) => p.status === 'Aktif');
     return active ? active.id : periods[0]?.id || '';
   });
+
+  useEffect(() => {
+    if (!periods.length) return;
+    const stillExists = periods.some((p) => p.id === selectedPeriodId);
+    if (!userSelectedRef.current || !stillExists) {
+      const active = periods.find((p) => p.status === 'Aktif');
+      setSelectedPeriodId(active ? active.id : periods[0]?.id || '');
+    }
+  }, [periods, selectedPeriodId]);
 
   const activePeriod = periods.find((p) => p.id === selectedPeriodId) || periods[0];
 
@@ -42,7 +52,10 @@ export const ManagementSection = () => {
             return (
               <button
                 key={period.id}
-                onClick={() => setSelectedPeriodId(period.id)}
+                onClick={() => {
+                  userSelectedRef.current = true;
+                  setSelectedPeriodId(period.id);
+                }}
                 className={`px-5 py-2.5 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2.5 ${
                   isSelected
                     ? 'bg-[#F5C400] text-[#102A56] shadow-lg shadow-[#F5C400]/20 ring-2 ring-[#F5C400]'

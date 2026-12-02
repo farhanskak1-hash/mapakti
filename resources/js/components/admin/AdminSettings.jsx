@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import {
   Settings,
@@ -28,10 +28,23 @@ import {
   Compass
 } from 'lucide-react';
 
+const buildSeoForm = (settings) => ({
+  metaTitle: settings?.metaTitle || 'MAPAKTI UPS Tegal — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
+  metaDescription: settings?.metaDescription || 'Website Resmi MAPAKTI Universitas Pancasakti Tegal. Wadah pembentukan karakter tangguh, berwawasan ekologis, dan berintegritas tinggi di alam terbuka.',
+  metaKeywords: settings?.metaKeywords || 'MAPAKTI, Mahasiswa Pencinta Alam, UPS Tegal, Diklatsar, Ekspedisi Slamet, Konservasi, Panjat Tebing, Hutan Gunung',
+  organizationName: settings?.organizationName || 'MAPAKTI — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
+  shortName: settings?.shortName || 'MAPAKTI UPS Tegal',
+  tagline: settings?.tagline || 'Lestari Alamku, Jaya MAPAKTI-ku',
+  establishedYear: settings?.establishedYear || '1984',
+  baseCampus: settings?.baseCampus || 'Universitas Pancasakti Tegal',
+  announcementTicker: settings?.announcementTicker || '',
+  footerCopyright: settings?.footerCopyright || '© 1984 - 2026 MAPAKTI Universitas Pancasakti Tegal. All Rights Reserved.'
+});
+
 export const AdminSettings = () => {
   const {
     settings,
-    setSettings,
+    updateSettings,
     setAdminCurrentTab,
     isDbConnected,
     exportBackupJson,
@@ -42,32 +55,33 @@ export const AdminSettings = () => {
   } = useData();
 
   const [activeTab, setActiveTab] = useState('seo');
+  const isDirtyRef = useRef(false);
 
   // Form state khusus SEO & Pengaturan Global Website
-  const [formData, setFormData] = useState({
-    metaTitle: settings?.metaTitle || 'MAPAKTI UPS Tegal — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
-    metaDescription: settings?.metaDescription || 'Website Resmi MAPAKTI Universitas Pancasakti Tegal. Wadah pembentukan karakter tangguh, berwawasan ekologis, dan berintegritas tinggi di alam terbuka.',
-    metaKeywords: settings?.metaKeywords || 'MAPAKTI, Mahasiswa Pencinta Alam, UPS Tegal, Diklatsar, Ekspedisi Slamet, Konservasi, Panjat Tebing, Hutan Gunung',
-    organizationName: settings?.organizationName || 'MAPAKTI — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
-    shortName: settings?.shortName || 'MAPAKTI UPS Tegal',
-    tagline: settings?.tagline || 'Lestari Alamku, Jaya MAPAKTI-ku',
-    establishedYear: settings?.establishedYear || '1984',
-    baseCampus: settings?.baseCampus || 'Universitas Pancasakti Tegal',
-    announcementTicker: settings?.announcementTicker || '',
-    footerCopyright: settings?.footerCopyright || '© 1984 - 2026 MAPAKTI Universitas Pancasakti Tegal. All Rights Reserved.'
-  });
+  const [formData, rawSetFormData] = useState(() => buildSeoForm(settings));
+
+  const setFormData = (updater) => {
+    isDirtyRef.current = true;
+    rawSetFormData(updater);
+  };
+
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetFormData(buildSeoForm(settings));
+    }
+  }, [settings]);
 
   const [restoreFileText, setRestoreFileText] = useState('');
 
   // Handle Save SEO & Global
   const handleSaveSeo = (e) => {
     e?.preventDefault();
+    isDirtyRef.current = false;
 
-    const updatedSettings = {
-      ...settings,
+    updateSettings((prev) => ({
+      ...prev,
       ...formData
-    };
-    setSettings(updatedSettings);
+    }));
 
     addAuditLog('UPDATE', 'Pengaturan SEO & Global', 'Memperbarui konfigurasi SEO, metadata, dan teks global website');
     addToast({

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import {
   Menu,
@@ -17,13 +17,29 @@ import {
 import { initialSiteSettings } from '../../data/initialData';
 
 export const AdminNavMenus = () => {
-  const { settings, setSettings, setAdminCurrentTab, addAuditLog, addToast } = useData();
+  const { settings, updateSettings, setAdminCurrentTab, addAuditLog, addToast } = useData();
+  const isDirtyRef = useRef(false);
 
-  const [menus, setMenus] = useState(() => {
+  const [menus, rawSetMenus] = useState(() => {
     return settings.navMenus && settings.navMenus.length > 0
       ? settings.navMenus
       : initialSiteSettings.navMenus;
   });
+
+  const setMenus = (updater) => {
+    isDirtyRef.current = true;
+    rawSetMenus(updater);
+  };
+
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetMenus(
+        settings.navMenus && settings.navMenus.length > 0
+          ? settings.navMenus
+          : initialSiteSettings.navMenus
+      );
+    }
+  }, [settings.navMenus]);
 
   const handleToggleMenu = (id) => {
     setMenus((prev) =>
@@ -70,7 +86,8 @@ export const AdminNavMenus = () => {
 
   const handleSave = (e) => {
     e?.preventDefault();
-    setSettings((prev) => ({
+    isDirtyRef.current = false;
+    updateSettings((prev) => ({
       ...prev,
       navMenus: menus
     }));

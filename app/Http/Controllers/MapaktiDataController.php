@@ -48,9 +48,13 @@ class MapaktiDataController extends Controller
             $allData[$row->collection_key] = json_decode($row->data_json, true);
         }
 
-        return view('welcome', [
-            'initialData' => $allData
-        ]);
+        return response()
+            ->view('welcome', [
+                'initialData' => $allData,
+            ])
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
 
     /**
@@ -76,21 +80,27 @@ class MapaktiDataController extends Controller
                 'key'       => $key,
                 'data'      => json_decode($row->data_json, true),
                 'updatedAt' => $row->updated_at,
-            ]);
+            ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+              ->header('Pragma', 'no-cache');
         }
 
         // Semua koleksi
         $rows = DB::table('mapakti_collections')->get();
         $allData = [];
+        $timestamps = [];
         foreach ($rows as $row) {
             $allData[$row->collection_key] = json_decode($row->data_json, true);
+            $timestamps[$row->collection_key] = $row->updated_at ? strtotime($row->updated_at) * 1000 : time() * 1000;
         }
 
         return response()->json([
-            'ok'    => true,
-            'data'  => $allData,
-            'count' => $rows->count(),
-        ]);
+            'ok'         => true,
+            'data'       => $allData,
+            'timestamps' => $timestamps,
+            'serverTime' => time() * 1000,
+            'count'      => $rows->count(),
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+          ->header('Pragma', 'no-cache');
     }
 
     /**
@@ -106,14 +116,23 @@ class MapaktiDataController extends Controller
 
         if ($key !== null && $data !== null) {
             $this->upsert($key, $data);
-            return response()->json(['ok' => true, 'message' => "Collection {$key} saved"]);
+            return response()->json([
+                'ok'        => true,
+                'key'       => $key,
+                'updatedAt' => time() * 1000,
+                'message'   => "Collection {$key} saved",
+            ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         }
 
         if (is_array($updates)) {
             foreach ($updates as $k => $v) {
                 $this->upsert($k, $v);
             }
-            return response()->json(['ok' => true, 'message' => 'All updates saved']);
+            return response()->json([
+                'ok'        => true,
+                'updatedAt' => time() * 1000,
+                'message'   => 'All updates saved',
+            ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
         }
 
         return response()->json(['ok' => false, 'message' => 'Invalid payload: key & data or updates required'], 400);

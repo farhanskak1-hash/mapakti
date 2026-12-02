@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import { ImageUploadInput } from '../common/ImageUploadInput';
 import {
@@ -17,10 +17,45 @@ import {
   ArrowRight
 } from 'lucide-react';
 
+const buildHomeForm = (settings, members, divisions, activities, achievements) => ({
+  heroHeadline: settings.heroHeadline || 'EKSPLORASI ALAM, KELOLA KELESTARIAN',
+  heroSubheadline:
+    settings.heroSubheadline ||
+    'Wadah pembentukan karakter tangguh, berwawasan ekologis, dan berintegritas tinggi di alam terbuka.',
+  announcementTicker: settings.announcementTicker || '',
+  heroSlides:
+    settings.heroSlides && settings.heroSlides.length > 0
+      ? settings.heroSlides
+      : [
+          {
+            id: 'slide-1',
+            title: 'Menembus Batas di Atap Slamet 3.428 MDPL',
+            subtitle: 'Ekspedisi pendakian rimba gunung, navigasi darat ilmiah, dan manajemen ketahanan alam bebas.',
+            imageUrl: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80',
+            badge: 'Divisi Hutan Gunung'
+          }
+        ],
+  chairmanName: settings.chairmanName || 'M. Bayu Dirgantara',
+  chairmanTitle: settings.chairmanTitle || 'Ketua Umum MAPAKTI Masa Bakti 2024/2025',
+  chairmanNia: settings.chairmanNia || 'MPK-XXII-2021-118',
+  chairmanGreeting: settings.chairmanGreeting || '',
+  chairmanPhotoUrl: settings.chairmanPhotoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+  stats: {
+    activeMembers: settings.stats?.activeMembers || (members?.length ? `${members.length}+` : '50+'),
+    membersLabel: settings.stats?.membersLabel || 'Anggota & Kader',
+    divisions: settings.stats?.divisions || (divisions?.length ? `${divisions.length}` : '3'),
+    divisionsLabel: settings.stats?.divisionsLabel || 'Divisi Operasional',
+    expeditions: settings.stats?.expeditions || (activities?.length ? `${activities.length}+` : '40+'),
+    expeditionsLabel: settings.stats?.expeditionsLabel || 'Ekspedisi Sukses',
+    achievements: settings.stats?.achievements || (achievements?.length ? `${achievements.length}` : '15+'),
+    achievementsLabel: settings.stats?.achievementsLabel || 'Rekor Prestasi'
+  }
+});
+
 export const AdminHome = () => {
   const {
     settings,
-    setSettings,
+    updateSettings,
     members,
     divisions,
     activities,
@@ -30,47 +65,21 @@ export const AdminHome = () => {
   } = useData();
 
   const [activeTab, setActiveTab] = useState('hero-slides');
+  const isDirtyRef = useRef(false);
+  const [formData, rawSetFormData] = useState(() =>
+    buildHomeForm(settings, members, divisions, activities, achievements)
+  );
 
-  const [formData, setFormData] = useState({
-    heroHeadline: settings.heroHeadline || 'EKSPLORASI ALAM, KELOLA KELESTARIAN',
-    heroSubheadline:
-      settings.heroSubheadline ||
-      'Wadah pembentukan karakter tangguh, berwawasan ekologis, dan berintegritas tinggi di alam terbuka.',
-    announcementTicker: settings.announcementTicker || '',
+  const setFormData = (updater) => {
+    isDirtyRef.current = true;
+    rawSetFormData(updater);
+  };
 
-    // Hero Slides
-    heroSlides:
-      settings.heroSlides && settings.heroSlides.length > 0
-        ? settings.heroSlides
-        : [
-            {
-              id: 'slide-1',
-              title: 'Menembus Batas di Atap Slamet 3.428 MDPL',
-              subtitle: 'Ekspedisi pendakian rimba gunung, navigasi darat ilmiah, dan manajemen ketahanan alam bebas.',
-              imageUrl: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80',
-              badge: 'Divisi Hutan Gunung'
-            }
-          ],
-
-    // Sambutan Ketua Umum
-    chairmanName: settings.chairmanName || 'M. Bayu Dirgantara',
-    chairmanTitle: settings.chairmanTitle || 'Ketua Umum MAPAKTI Masa Bakti 2024/2025',
-    chairmanNia: settings.chairmanNia || 'MPK-XXII-2021-118',
-    chairmanGreeting: settings.chairmanGreeting || '',
-    chairmanPhotoUrl: settings.chairmanPhotoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-
-    // Stats Counters (4 Cards)
-    stats: {
-      activeMembers: settings.stats?.activeMembers || (members?.length ? `${members.length}+` : '50+'),
-      membersLabel: settings.stats?.membersLabel || 'Anggota & Kader',
-      divisions: settings.stats?.divisions || (divisions?.length ? `${divisions.length}` : '3'),
-      divisionsLabel: settings.stats?.divisionsLabel || 'Divisi Operasional',
-      expeditions: settings.stats?.expeditions || (activities?.length ? `${activities.length}+` : '40+'),
-      expeditionsLabel: settings.stats?.expeditionsLabel || 'Ekspedisi Sukses',
-      achievements: settings.stats?.achievements || (achievements?.length ? `${achievements.length}` : '15+'),
-      achievementsLabel: settings.stats?.achievementsLabel || 'Rekor Prestasi'
+  useEffect(() => {
+    if (!isDirtyRef.current) {
+      rawSetFormData(buildHomeForm(settings, members, divisions, activities, achievements));
     }
-  });
+  }, [settings]);
 
   // Slide Handlers
   const handleAddSlide = () => {
@@ -106,8 +115,9 @@ export const AdminHome = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    isDirtyRef.current = false;
 
-    setSettings((prev) => ({
+    updateSettings((prev) => ({
       ...prev,
       ...formData
     }));
@@ -116,7 +126,7 @@ export const AdminHome = () => {
     addToast({
       type: 'success',
       title: 'Beranda Diperbarui',
-      message: 'Perubahan konten halaman utama (beranda) berhasil disimpan ke database.'
+      message: 'Perubahan konten halaman utama (beranda) berhasil disimpan dan langsung diperbarui.'
     });
   };
 

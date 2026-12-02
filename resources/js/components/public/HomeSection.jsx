@@ -41,11 +41,14 @@ export const HomeSection = () => {
 
   useEffect(() => {
     if (!slides.length) return;
+    if (slideIndex >= slides.length) {
+      setSlideIndex(0);
+    }
     const timer = setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % slides.length);
     }, 6000);
     return () => clearInterval(timer);
-  }, [slides.length]);
+  }, [slides.length, slideIndex]);
 
   const nextSlide = () => setSlideIndex((prev) => (prev + 1) % slides.length);
   const prevSlide = () => setSlideIndex((prev) => (prev - 1 + slides.length) % slides.length);

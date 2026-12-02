@@ -56,7 +56,13 @@ export const RegistrationSection = () => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(gformUrl);
       setCopied(true);
-      if (addToast) addToast('Tautan Google Form berhasil disalin ke clipboard!', 'success');
+      if (addToast) {
+        addToast({
+          type: 'success',
+          title: 'Tautan Disalin',
+          message: 'Tautan Google Form berhasil disalin ke clipboard!'
+        });
+      }
       setTimeout(() => setCopied(false), 2500);
     }
   };

@@ -39,13 +39,18 @@ async function ensureTables(pool) {
 }
 
 export default async function handler(req, res) {
+  // Disable HTTP & CDN caching so admin updates are always served immediately
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   // Set CORS headers
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Cache-Control, Pragma'
   );
 
   if (req.method === 'OPTIONS') {
@@ -54,10 +59,11 @@ export default async function handler(req, res) {
 
   // Graceful fallback if DATABASE_URL is not configured
   if (!process.env.DATABASE_URL) {
-    if (req.method === 'GET') {
-      return res.status(200).json({ ok: false, message: 'DATABASE_URL is not configured on server' });
-    }
-    return res.status(200).json({ ok: true, message: 'DATABASE_URL not configured, running in offline mode' });
+    return res.status(200).json({
+      ok: false,
+      offline: true,
+      message: 'DATABASE_URL is not configured on server'
+    });
   }
 
   let pool;
@@ -92,9 +98,11 @@ export default async function handler(req, res) {
       // Fetch all collections
       const [rows] = await pool.execute('SELECT collection_key, data_json, updated_at FROM mapakti_collections');
       const allData = {};
+      const timestamps = {};
       for (const row of rows) {
         try {
           allData[row.collection_key] = JSON.parse(row.data_json);
+          timestamps[row.collection_key] = row.updated_at ? new Date(row.updated_at).getTime() : Date.now();
         } catch (e) {
           allData[row.collection_key] = null;
         }
@@ -103,6 +111,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         data: allData,
+        timestamps,
+        serverTime: Date.now(),
         count: rows.length
       });
     }
@@ -177,14 +187,23 @@ export default async function handler(req, res) {
 
       if (key && data !== undefined) {
         await upsertCollection(key, data);
-        return res.status(200).json({ ok: true, message: `Collection ${key} saved to Aiven MySQL` });
+        return res.status(200).json({
+          ok: true,
+          key,
+          updatedAt: Date.now(),
+          message: `Collection ${key} saved to Aiven MySQL`
+        });
       }
 
       if (updates && typeof updates === 'object') {
         for (const [k, v] of Object.entries(updates)) {
           await upsertCollection(k, v);
         }
-        return res.status(200).json({ ok: true, message: 'All updates saved to Aiven MySQL' });
+        return res.status(200).json({
+          ok: true,
+          updatedAt: Date.now(),
+          message: 'All updates saved to Aiven MySQL'
+        });
       }
 
       return res.status(400).json({ ok: false, message: 'Invalid payload: key & data or updates required' });
