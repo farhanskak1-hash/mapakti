@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
-import { Instagram, Youtube, Facebook } from '../common/SocialIcons';
+import { Instagram, Youtube, Facebook, TikTok } from '../common/SocialIcons';
 import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
 
 export const ContactSection = () => {
@@ -94,7 +94,7 @@ export const ContactSection = () => {
             {/* Social Media */}
             <div className="pt-4 border-t border-slate-800">
               <h4 className="text-xs font-bold text-white uppercase tracking-wider mb-3">Media Sosial Resmi</h4>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <a
                   href={settings.socialMedia?.instagram || 'https://instagram.com'}
                   target="_blank"
@@ -112,6 +112,15 @@ export const ContactSection = () => {
                 >
                   <Youtube className="w-4 h-4" />
                   <span>YouTube</span>
+                </a>
+                <a
+                  href={settings.socialMedia?.tiktok || 'https://tiktok.com'}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-pink-400 hover:border-pink-400/40 transition-colors flex items-center gap-2 text-xs font-semibold"
+                >
+                  <TikTok className="w-4 h-4" />
+                  <span>TikTok</span>
                 </a>
               </div>
             </div>

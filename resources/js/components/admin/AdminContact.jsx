@@ -11,7 +11,7 @@ import {
   Info,
   ExternalLink
 } from 'lucide-react';
-import { Instagram, Youtube, Facebook } from '../common/SocialIcons';
+import { Instagram, Youtube, Facebook, TikTok } from '../common/SocialIcons';
 
 export const AdminContact = () => {
   const { settings, setSettings, addAuditLog, addToast } = useData();
@@ -221,7 +221,7 @@ export const AdminContact = () => {
 
             <div>
               <label className="block font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <Globe className="w-4 h-4 text-[#F5C400]" />
+                <TikTok className="w-4 h-4 text-[#F5C400]" />
                 TikTok URL
               </label>
               <input

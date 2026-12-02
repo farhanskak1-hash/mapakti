@@ -1,7 +1,7 @@
 import React from 'react';
 import { useData } from '../../context/DataContext';
 import { Logo } from './Logo';
-import { Instagram, Youtube, Facebook } from './SocialIcons';
+import { Instagram, Youtube, Facebook, TikTok } from './SocialIcons';
 import {
   MapPin,
   Phone,
@@ -71,6 +71,15 @@ export const Footer = () => {
                 title="Facebook MAPAKTI"
               >
                 <Facebook className="w-4 h-4" />
+              </a>
+              <a
+                href={settings.socialMedia?.tiktok || 'https://tiktok.com'}
+                target="_blank"
+                rel="noreferrer"
+                className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-pink-400 hover:border-pink-400/40 transition-colors"
+                title="TikTok MAPAKTI"
+              >
+                <TikTok className="w-4 h-4" />
               </a>
             </div>
           </div>
