@@ -262,7 +262,31 @@ class MapaktiDataController extends Controller
         $this->ensureSeeded();
 
         $isAdmin = $this->verifyAdminSession($request) !== null;
+        $meta = $request->query('meta');
         $key = $request->query('key');
+        $keysParam = $request->query('keys');
+
+        if ($meta === '1' || $meta === 'true') {
+            $rows = DB::table('mapakti_collections')
+                ->select('collection_key', 'updated_at')
+                ->get();
+            $timestamps = [];
+            foreach ($rows as $row) {
+                if (!in_array($row->collection_key, self::ALLOWED_KEYS, true)) {
+                    continue;
+                }
+                $timestamps[$row->collection_key] = $row->updated_at ? strtotime($row->updated_at) * 1000 : 0;
+            }
+
+            return response()->json([
+                'ok'         => true,
+                'metaOnly'   => true,
+                'isAdmin'    => $isAdmin,
+                'timestamps' => $timestamps,
+                'serverTime' => time() * 1000,
+            ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+              ->header('Pragma', 'no-cache');
+        }
 
         if ($key) {
             if (!in_array($key, self::ALLOWED_KEYS, true)) {
@@ -284,6 +308,42 @@ class MapaktiDataController extends Controller
                 'key'       => $key,
                 'data'      => $this->sanitizeForResponse($key, $decoded, $isAdmin),
                 'updatedAt' => $row->updated_at,
+            ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+              ->header('Pragma', 'no-cache');
+        }
+
+        if ($keysParam) {
+            $requestedKeys = array_values(array_filter(
+                array_map('trim', explode(',', (string) $keysParam)),
+                fn ($k) => in_array($k, self::ALLOWED_KEYS, true)
+            ));
+
+            if (count($requestedKeys) === 0) {
+                return response()->json(['ok' => false, 'message' => 'No valid collection keys specified'], 400);
+            }
+
+            $rows = DB::table('mapakti_collections')
+                ->whereIn('collection_key', $requestedKeys)
+                ->get();
+            $partialData = [];
+            $timestamps = [];
+            foreach ($rows as $row) {
+                if (!in_array($row->collection_key, self::ALLOWED_KEYS, true)) {
+                    continue;
+                }
+                $decoded = json_decode($row->data_json, true);
+                $partialData[$row->collection_key] = $this->sanitizeForResponse($row->collection_key, $decoded, $isAdmin);
+                $timestamps[$row->collection_key] = $row->updated_at ? strtotime($row->updated_at) * 1000 : time() * 1000;
+            }
+
+            return response()->json([
+                'ok'         => true,
+                'isAdmin'    => $isAdmin,
+                'partial'    => true,
+                'data'       => $partialData,
+                'timestamps' => $timestamps,
+                'serverTime' => time() * 1000,
+                'count'      => count($partialData),
             ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
               ->header('Pragma', 'no-cache');
         }

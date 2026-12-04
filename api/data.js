@@ -76,7 +76,24 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const session = await verifyAdminSession(req, pool);
       const isAdmin = Boolean(session);
-      const { key } = req.query || {};
+      const { key, keys, meta } = req.query || {};
+
+      // Lightweight metadata-only check (~400 bytes) to avoid re-downloading unchanged collections/images
+      if (meta === '1' || meta === 'true') {
+        const [rows] = await pool.execute('SELECT collection_key, updated_at FROM mapakti_collections');
+        const timestamps = {};
+        for (const row of rows) {
+          if (!ALLOWED_COLLECTION_KEYS.has(row.collection_key)) continue;
+          timestamps[row.collection_key] = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+        }
+        return res.status(200).json({
+          ok: true,
+          metaOnly: true,
+          isAdmin,
+          timestamps,
+          serverTime: Date.now()
+        });
+      }
 
       if (key) {
         if (!ALLOWED_COLLECTION_KEYS.has(String(key))) {
@@ -95,6 +112,46 @@ export default async function handler(req, res) {
           key,
           data: sanitizeCollectionForResponse(key, parsed, { isAdmin }),
           updatedAt: rows[0].updated_at
+        });
+      }
+
+      // Partial fetch for only the collections whose timestamps changed
+      if (keys) {
+        const requestedKeys = String(keys)
+          .split(',')
+          .map((k) => k.trim())
+          .filter((k) => ALLOWED_COLLECTION_KEYS.has(k));
+
+        if (requestedKeys.length === 0) {
+          return res.status(400).json({ ok: false, message: 'No valid collection keys specified' });
+        }
+
+        const placeholders = requestedKeys.map(() => '?').join(', ');
+        const [rows] = await pool.execute(
+          `SELECT collection_key, data_json, updated_at FROM mapakti_collections WHERE collection_key IN (${placeholders})`,
+          requestedKeys
+        );
+        const partialData = {};
+        const timestamps = {};
+        for (const row of rows) {
+          if (!ALLOWED_COLLECTION_KEYS.has(row.collection_key)) continue;
+          try {
+            const parsed = JSON.parse(row.data_json);
+            partialData[row.collection_key] = sanitizeCollectionForResponse(row.collection_key, parsed, { isAdmin });
+            timestamps[row.collection_key] = row.updated_at ? new Date(row.updated_at).getTime() : Date.now();
+          } catch (e) {
+            partialData[row.collection_key] = null;
+          }
+        }
+
+        return res.status(200).json({
+          ok: true,
+          isAdmin,
+          partial: true,
+          data: partialData,
+          timestamps,
+          serverTime: Date.now(),
+          count: Object.keys(partialData).length
         });
       }
 

@@ -254,6 +254,9 @@ export const DataProvider = ({ children }) => {
   const inFlightSyncsRef = useRef({});
   const serverHydratedRef = useRef(false);
   const lastRefreshAtRef = useRef(0);
+  const serverTimestampsRef = useRef({});
+  const lastIsAdminRef = useRef(null);
+  const inFlightRefreshRef = useRef(false);
 
   // Storage Helper yang kebal terhadap QuotaExceededError & menjaga seluruh data dan foto tetap aman
   const safeSetStorage = useCallback((key, data) => {
@@ -645,43 +648,128 @@ export const DataProvider = ({ children }) => {
   const setAuditLogs = useCallback((u) => applyCollectionUpdate('audit_logs', u), [applyCollectionUpdate]);
   const setNotifications = useCallback((u) => applyCollectionUpdate('notifications', u), [applyCollectionUpdate]);
 
-  // Fetch latest data from Database (/api/data) without caching
+  // Fetch latest data from Database (/api/data) using lightweight metadata check when possible
   const refreshFromDb = useCallback(
     async ({ force = false } = {}) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
+      }
+
       const now = Date.now();
-      if (!force && now - lastRefreshAtRef.current < 2500) {
+      if (!force && (inFlightRefreshRef.current || now - lastRefreshAtRef.current < 15000)) {
         return false;
       }
       lastRefreshAtRef.current = now;
+      inFlightRefreshRef.current = true;
+
+      const fetchOptions = {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: {
+          'Accept': 'application/json',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache'
+        }
+      };
 
       try {
-        const res = await fetch(`/api/data?_t=${now}`, {
-          method: 'GET',
-          cache: 'no-store',
-          credentials: 'same-origin',
-          headers: {
-            'Accept': 'application/json',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache'
-          }
-        });
+        let resData = null;
+        const hasKnownTimestamps =
+          serverHydratedRef.current && Object.keys(serverTimestampsRef.current).length > 0;
 
-        if (!res.ok) {
-          console.warn('[MAPAKTI] /api/data returned', res.status);
-          return false;
+        // Background/focus refreshes check lightweight timestamps (~400B) before downloading full data/Base64 images
+        if (!force && hasKnownTimestamps) {
+          const metaRes = await fetch(`/api/data?meta=1&_t=${now}`, fetchOptions);
+          if (!metaRes.ok) {
+            console.warn('[MAPAKTI] /api/data?meta=1 returned', metaRes.status);
+            return false;
+          }
+
+          const metaJson = await metaRes.json();
+          if (!metaJson || !metaJson.ok) {
+            setIsDbConnected(false);
+            return false;
+          }
+
+          if (metaJson.metaOnly && metaJson.timestamps) {
+            setIsDbConnected(true);
+            setLastSyncError('');
+
+            if (typeof metaJson.isAdmin === 'boolean') {
+              setIsAdminAuthenticated(metaJson.isAdmin);
+              if (!metaJson.isAdmin) {
+                setIsAdminMode(false);
+              }
+            }
+
+            // Retry any pending local admin writes even if nothing changed on server
+            for (const key of COLLECTION_KEYS) {
+              if (
+                getPendingSyncFlag(key) &&
+                (inFlightSyncsRef.current[key] || 0) === 0 &&
+                isAdminAuthRef.current
+              ) {
+                syncToApi(key, stateRefs.current[key], localUpdatedAtRef.current[key] || Date.now());
+              }
+            }
+
+            const roleChanged =
+              typeof metaJson.isAdmin === 'boolean' &&
+              lastIsAdminRef.current !== null &&
+              metaJson.isAdmin !== lastIsAdminRef.current;
+
+            const changedKeys = Object.keys(metaJson.timestamps).filter(
+              (k) =>
+                COLLECTION_KEYS.includes(k) &&
+                metaJson.timestamps[k] !== serverTimestampsRef.current[k]
+            );
+
+            if (!roleChanged && changedKeys.length === 0) {
+              return true;
+            }
+
+            const targetUrl =
+              !roleChanged && changedKeys.length > 0 && changedKeys.length < COLLECTION_KEYS.length
+                ? `/api/data?keys=${encodeURIComponent(changedKeys.join(','))}&_t=${now}`
+                : `/api/data?_t=${now}`;
+
+            const dataRes = await fetch(targetUrl, fetchOptions);
+            if (!dataRes.ok) {
+              console.warn('[MAPAKTI] /api/data returned', dataRes.status);
+              return false;
+            }
+            resData = await dataRes.json();
+          } else {
+            // Fallback if server returned full payload directly
+            resData = metaJson;
+          }
+        } else {
+          const res = await fetch(`/api/data?_t=${now}`, fetchOptions);
+          if (!res.ok) {
+            console.warn('[MAPAKTI] /api/data returned', res.status);
+            return false;
+          }
+          resData = await res.json();
         }
 
-        const resData = await res.json();
         if (!resData || !resData.ok || !resData.data) {
           setIsDbConnected(false);
           return false;
         }
 
         if (typeof resData.isAdmin === 'boolean') {
+          lastIsAdminRef.current = resData.isAdmin;
           setIsAdminAuthenticated(resData.isAdmin);
           if (!resData.isAdmin) {
             setIsAdminMode(false);
           }
+        }
+
+        if (resData.timestamps && typeof resData.timestamps === 'object') {
+          serverTimestampsRef.current = resData.partial
+            ? { ...serverTimestampsRef.current, ...resData.timestamps }
+            : { ...resData.timestamps };
         }
 
         const d = resData.data;
@@ -722,6 +810,8 @@ export const DataProvider = ({ children }) => {
         return true;
       } catch (err) {
         return false;
+      } finally {
+        inFlightRefreshRef.current = false;
       }
     },
     [safeSetStorage, syncToApi]
@@ -889,7 +979,7 @@ export const DataProvider = ({ children }) => {
       if (document.visibilityState === 'visible' && !isAdminMode) {
         refreshFromDb({ force: false });
       }
-    }, 15000);
+    }, 60000);
 
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
