@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { useData } from '../../context/DataContext';
-import { ImageUploadInput, compressImageFile } from '../common/ImageUploadInput';
+import { ImageUploadInput, compressImageFile, uploadImageToStorage } from '../common/ImageUploadInput';
 import { compareGenerations } from '../../utils/romanNumerals';
 import { 
   Award, 
@@ -85,7 +85,11 @@ export const AdminDiklatsar = () => {
     for (const file of files) {
       try {
         const { dataUrl } = await compressImageFile(file, 1440, 960, 0.84);
-        addedPhotos.push(dataUrl);
+        const uploaded = await uploadImageToStorage(dataUrl, {
+          filename: file.name,
+          folder: 'diklatsar'
+        });
+        addedPhotos.push(uploaded.url);
       } catch (err) {
         console.error('Gagal memproses gambar:', err);
         errorCount++;

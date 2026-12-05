@@ -1,4 +1,6 @@
-import mysql from 'mysql2/promise';
+import pg from 'pg';
+
+const { Pool } = pg;
 
 let pool;
 
@@ -8,7 +10,6 @@ export function getPool() {
     if (!connectionUri) {
       throw new Error('Environment variable DATABASE_URL belum diatur.');
     }
-    const url = new URL(connectionUri);
 
     const sslConfig = process.env.DB_SSL_CA
       ? {
@@ -19,19 +20,32 @@ export function getPool() {
           rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
         };
 
-    pool = mysql.createPool({
-      host: url.hostname,
-      port: Number(url.port) || 3306,
-      user: url.username,
-      password: decodeURIComponent(url.password),
-      database: url.pathname.replace(/^\//, '') || 'defaultdb',
+    pool = new Pool({
+      connectionString: connectionUri,
       ssl: sslConfig,
-      waitForConnections: true,
-      connectionLimit: 10,
-      queueLimit: 0,
-      enableKeepAlive: true,
-      keepAliveInitialDelay: 10000
+      max: 5,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 15000
     });
   }
   return pool;
+}
+
+export async function withTransaction(dbPool, fn) {
+  const client = await dbPool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackErr) {
+      console.error('[DB Rollback Error]', rollbackErr.message);
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }

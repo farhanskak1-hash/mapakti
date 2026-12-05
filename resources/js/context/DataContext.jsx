@@ -1450,24 +1450,75 @@ export const DataProvider = ({ children }) => {
         throw new Error('Format file backup tidak valid');
       }
       const p = data.payload;
+      const backupMap = [
+        ['profile', p.profile],
+        ['divisions', p.divisions],
+        ['members', p.members],
+        ['periods', p.periods],
+        ['programs', p.programs],
+        ['activities', p.activities],
+        ['act_regs', p.activityRegistrations],
+        ['mem_regs', p.memberRegistrations],
+        ['news', p.news],
+        ['gallery', p.gallery],
+        ['diklatsar', p.diklatsarEvents],
+        ['achievements', p.achievements],
+        ['alumni', p.alumni]
+      ];
+
+      const restoredUpdates = {};
+      const updatedAt = Date.now();
+
       if (p.settings && typeof p.settings === 'object') {
         // Never allow backup files to overwrite admin credentials
         const { adminAccount: _ignoredAcc, ...safeSettings } = p.settings;
-        setSettings((prev) => ({ ...prev, ...safeSettings }));
+        const mergedSettings = normalizeCollection(
+          'settings',
+          { ...(stateRefs.current.settings || {}), ...safeSettings },
+          COLLECTION_DEFAULTS.settings
+        );
+        restoredUpdates.settings = mergedSettings;
       }
-      if (p.profile) setProfile(p.profile);
-      if (p.divisions) setDivisions(p.divisions);
-      if (p.periods) setPeriods(p.periods);
-      if (p.members) setMembers(p.members);
-      if (p.programs) setPrograms(p.programs);
-      if (p.activities) setActivities(p.activities);
-      if (p.activityRegistrations) setActivityRegistrations(p.activityRegistrations);
-      if (p.memberRegistrations) setMemberRegistrations(p.memberRegistrations);
-      if (p.news) setNews(p.news);
-      if (p.gallery) setGallery(p.gallery);
-      if (p.diklatsarEvents) setDiklatsarEvents(p.diklatsarEvents);
-      if (p.achievements) setAchievements(p.achievements);
-      if (p.alumni) setAlumni(p.alumni);
+
+      for (const [key, val] of backupMap) {
+        if (val !== undefined && val !== null) {
+          restoredUpdates[key] = normalizeCollection(key, val, COLLECTION_DEFAULTS[key]);
+        }
+      }
+
+      for (const [key, nextVal] of Object.entries(restoredUpdates)) {
+        stateRefs.current[key] = nextVal;
+        rawSettersRef.current[key](nextVal);
+        localUpdatedAtRef.current[key] = updatedAt;
+        setPendingSyncFlag(key, updatedAt);
+        safeSetStorage(key, nextVal);
+        broadcastUpdate(key, nextVal, updatedAt);
+      }
+
+      if (Object.keys(restoredUpdates).length > 0) {
+        setIsSyncing(true);
+        fetch('/api/data', {
+          method: 'POST',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ updates: restoredUpdates })
+        })
+          .then((res) => res.json().then((body) => ({ ok: res.ok && body?.ok, body })).catch(() => ({ ok: false })))
+          .then(({ ok }) => {
+            if (ok) {
+              setIsDbConnected(true);
+              setLastSyncError('');
+              for (const k of Object.keys(restoredUpdates)) {
+                if ((localUpdatedAtRef.current[k] || 0) <= updatedAt) {
+                  clearPendingSyncFlag(k);
+                }
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => setIsSyncing(false));
+      }
 
       addAuditLog('RESTORE', 'Sistem & Backup', 'Memulihkan data sistem dari file cadangan');
       addToast({

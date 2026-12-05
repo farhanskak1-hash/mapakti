@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getSupabaseAnon, isSupabaseAuthConfigured } from './supabase.js';
 
 export const ALLOWED_COLLECTION_KEYS = new Set([
   'settings',
@@ -22,17 +23,12 @@ export const ALLOWED_COLLECTION_KEYS = new Set([
 export const SESSION_COOKIE_NAME = 'mapakti_admin_session';
 export const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
 
-const INTERNAL_CREDENTIALS_KEY = '_admin_credentials';
-const INTERNAL_SECRET_KEY = '_server_auth_secret';
 const DEFAULT_BOOTSTRAP_EMAIL = 'admin@mapakti.tegal';
-const DEFAULT_BOOTSTRAP_PASS = 'MAPAKTI17JULI';
 
 // In-memory sliding-window rate limiter per IP for auth endpoints
 const loginAttempts = new Map();
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-
-let cachedDbSecret = null;
 
 function base64UrlEncode(input) {
   return Buffer.from(input)
@@ -100,7 +96,6 @@ export function applySecurityHeaders(req, res) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
-  // Strict same-origin / allow-listed CORS (never wildcard '*' with credentials)
   const origin = req.headers.origin;
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   if (origin && host) {
@@ -177,6 +172,7 @@ export function parseCookies(req) {
 }
 
 export function setSessionCookie(req, res, token) {
+  if (!res) return;
   const isHttps =
     req.headers['x-forwarded-proto'] === 'https' ||
     Boolean(req.socket?.encrypted) ||
@@ -193,6 +189,7 @@ export function setSessionCookie(req, res, token) {
 }
 
 export function clearSessionCookie(req, res) {
+  if (!res) return;
   const isHttps =
     req.headers['x-forwarded-proto'] === 'https' ||
     Boolean(req.socket?.encrypted) ||
@@ -208,77 +205,27 @@ export function clearSessionCookie(req, res) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function hashPassword(password, saltHex = null) {
-  const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(String(password), salt, 100000, 32, 'sha256').toString('hex');
-  return { salt, hash };
-}
-
-export function verifyPassword(password, salt, expectedHashHex) {
-  if (!password || !salt || !expectedHashHex) return false;
-  try {
-    const derived = crypto.pbkdf2Sync(String(password), salt, 100000, 32, 'sha256');
-    const expected = Buffer.from(expectedHashHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  } catch (e) {
-    return false;
-  }
-}
-
-export async function getAuthSecret(pool) {
+export function getCookieSigningSecret() {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
     return process.env.AUTH_SECRET;
   }
-  if (cachedDbSecret) return cachedDbSecret;
-
-  if (pool) {
-    try {
-      const [rows] = await pool.execute(
-        'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
-        [INTERNAL_SECRET_KEY]
-      );
-      if (rows.length > 0) {
-        const parsed = JSON.parse(rows[0].data_json);
-        if (parsed?.secret) {
-          cachedDbSecret = parsed.secret;
-          return cachedDbSecret;
-        }
-      }
-
-      const generated = crypto.randomBytes(32).toString('hex');
-      await pool.execute(
-        `INSERT INTO mapakti_collections (collection_key, data_json)
-         VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE data_json = data_json`,
-        [INTERNAL_SECRET_KEY, JSON.stringify({ secret: generated })]
-      );
-      const [recheck] = await pool.execute(
-        'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
-        [INTERNAL_SECRET_KEY]
-      );
-      if (recheck.length > 0) {
-        const parsed = JSON.parse(recheck[0].data_json);
-        if (parsed?.secret) {
-          cachedDbSecret = parsed.secret;
-          return cachedDbSecret;
-        }
-      }
-    } catch (e) {}
-  }
-
   return crypto
     .createHash('sha256')
-    .update(process.env.DATABASE_URL || 'mapakti-ephemeral-fallback-key')
+    .update(
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.DATABASE_URL ||
+        'mapakti-ephemeral-fallback-key'
+    )
     .digest('hex');
 }
 
-export function createSessionToken(payload, secret) {
+export function createSessionToken(payload, secret = getCookieSigningSecret()) {
   const nowSec = Math.floor(Date.now() / 1000);
   const body = base64UrlEncode(
     JSON.stringify({
+      at: payload.accessToken,
+      rt: payload.refreshToken || '',
       email: payload.email,
-      v: payload.v || 1,
       iat: nowSec,
       exp: nowSec + SESSION_TTL_SECONDS
     })
@@ -287,7 +234,7 @@ export function createSessionToken(payload, secret) {
   return `${body}.${sig}`;
 }
 
-export function verifySessionToken(token, secret) {
+export function verifySessionToken(token, secret = getCookieSigningSecret()) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return null;
   const [body, sig] = token.split('.');
   if (!body || !sig) return null;
@@ -304,7 +251,7 @@ export function verifySessionToken(token, secret) {
 
     const parsed = JSON.parse(base64UrlDecode(body));
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < nowSec) {
+    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < nowSec || !parsed.at) {
       return null;
     }
     return parsed;
@@ -313,116 +260,129 @@ export function verifySessionToken(token, secret) {
   }
 }
 
-export async function getOrInitAdminCredentials(pool) {
+export async function getActiveAdminMeta(pool) {
+  const fallbackEmail = (process.env.ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
   if (!pool) {
-    const envEmail = (process.env.ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
-    const envPass = (process.env.ADMIN_PASSWORD || DEFAULT_BOOTSTRAP_PASS).trim();
-    const { salt, hash } = hashPassword(envPass);
     return {
-      email: envEmail,
-      salt,
-      passwordHash: hash,
-      tokenVersion: 1,
+      email: fallbackEmail,
       isCustom: Boolean(process.env.ADMIN_PASSWORD),
       updatedAt: 'Konfigurasi Server'
     };
   }
 
-  const [credRows] = await pool.execute(
-    'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
-    [INTERNAL_CREDENTIALS_KEY]
-  );
+  try {
+    const { rows } = await pool.query(
+      'SELECT id, email, is_custom, updated_at_label FROM public.admin_users ORDER BY updated_at DESC LIMIT 1'
+    );
+    if (rows.length > 0) {
+      return {
+        id: rows[0].id,
+        email: rows[0].email,
+        isCustom: Boolean(rows[0].is_custom),
+        updatedAt: rows[0].updated_at_label || 'Bawaan Sistem'
+      };
+    }
+  } catch (e) {}
 
-  if (credRows.length > 0) {
-    try {
-      const cred = JSON.parse(credRows[0].data_json);
-      if (cred?.email && cred?.passwordHash && cred?.salt) {
-        return cred;
-      }
-    } catch (e) {}
-  }
-
-  // Migrate legacy plaintext adminAccount from settings row if present
-  let email = (process.env.ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
-  let plainPass = (process.env.ADMIN_PASSWORD || DEFAULT_BOOTSTRAP_PASS).trim();
-  let isCustom = Boolean(process.env.ADMIN_PASSWORD);
-  let updatedAt = 'Bawaan Sistem';
-
-  const [settingsRows] = await pool.execute(
-    'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
-    ['settings']
-  );
-
-  if (settingsRows.length > 0) {
-    try {
-      const parsedSettings = JSON.parse(settingsRows[0].data_json);
-      const legacyAcc = parsedSettings?.adminAccount;
-      if (legacyAcc?.email && legacyAcc?.password) {
-        email = String(legacyAcc.email).trim().toLowerCase();
-        plainPass = String(legacyAcc.password).trim();
-        isCustom = Boolean(legacyAcc.isCustom);
-        updatedAt = legacyAcc.updatedAt || updatedAt;
-
-        // Strip legacy plaintext password from settings row in DB
-        const cleanAccount = { email, isCustom, updatedAt };
-        const cleanedSettings = { ...parsedSettings, adminAccount: cleanAccount };
-        await pool.execute(
-          'UPDATE mapakti_collections SET data_json = ?, updated_at = CURRENT_TIMESTAMP WHERE collection_key = ?',
-          [JSON.stringify(cleanedSettings), 'settings']
-        );
-      }
-    } catch (e) {}
-  }
-
-  const { salt, hash } = hashPassword(plainPass);
-  const initialCreds = {
-    email,
-    salt,
-    passwordHash: hash,
-    tokenVersion: 1,
-    isCustom,
-    updatedAt
+  return {
+    email: fallbackEmail,
+    isCustom: Boolean(process.env.ADMIN_PASSWORD),
+    updatedAt: 'Bawaan Sistem'
   };
-
-  await pool.execute(
-    `INSERT INTO mapakti_collections (collection_key, data_json)
-     VALUES (?, ?)
-     ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), updated_at = CURRENT_TIMESTAMP`,
-    [INTERNAL_CREDENTIALS_KEY, JSON.stringify(initialCreds)]
-  );
-
-  return initialCreds;
 }
 
-export async function saveAdminCredentials(pool, creds) {
-  await pool.execute(
-    `INSERT INTO mapakti_collections (collection_key, data_json)
-     VALUES (?, ?)
-     ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), updated_at = CURRENT_TIMESTAMP`,
-    [INTERNAL_CREDENTIALS_KEY, JSON.stringify(creds)]
+export async function isAuthorizedAdminUser(pool, user) {
+  if (!user || !user.id || !user.email) return null;
+  const cleanEmail = user.email.trim().toLowerCase();
+  const hasAdminRole = user.app_metadata?.role === 'admin';
+
+  if (!pool) {
+    return hasAdminRole ? { id: user.id, email: cleanEmail, isCustom: false, updatedAt: 'Bawaan Sistem' } : null;
+  }
+
+  const { rows } = await pool.query(
+    'SELECT id, email, is_custom, updated_at_label FROM public.admin_users WHERE id = $1 OR LOWER(email) = $2 LIMIT 1',
+    [user.id, cleanEmail]
   );
+
+  if (rows.length > 0) {
+    const row = rows[0];
+    if (row.id !== user.id || row.email !== cleanEmail) {
+      await pool.query(
+        'UPDATE public.admin_users SET id = $1, email = $2, updated_at = NOW() WHERE email = $3 OR id = $1',
+        [user.id, cleanEmail, row.email]
+      );
+    }
+    return {
+      id: user.id,
+      email: cleanEmail,
+      isCustom: Boolean(row.is_custom),
+      updatedAt: row.updated_at_label || 'Bawaan Sistem'
+    };
+  }
+
+  // Allow bootstrap email if admin_users table has no records yet, or explicit app_metadata role=admin
+  const countRes = await pool.query('SELECT COUNT(*)::int AS cnt FROM public.admin_users');
+  const bootstrapEmail = (process.env.ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
+  if (hasAdminRole || (countRes.rows[0]?.cnt === 0 && cleanEmail === bootstrapEmail)) {
+    await pool.query(
+      `INSERT INTO public.admin_users (id, email, is_custom, updated_at_label)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, updated_at = NOW()`,
+      [user.id, cleanEmail, Boolean(process.env.ADMIN_PASSWORD), 'Bawaan Sistem']
+    );
+    return {
+      id: user.id,
+      email: cleanEmail,
+      isCustom: Boolean(process.env.ADMIN_PASSWORD),
+      updatedAt: 'Bawaan Sistem'
+    };
+  }
+
+  return null;
 }
 
-export async function verifyAdminSession(req, pool) {
+export async function verifyAdminSession(req, pool, res = null) {
   const cookies = parseCookies(req);
   const token = cookies[SESSION_COOKIE_NAME];
   if (!token) return null;
 
-  const secret = await getAuthSecret(pool);
-  const payload = verifySessionToken(token, secret);
-  if (!payload) return null;
+  const payload = verifySessionToken(token);
+  if (!payload || !isSupabaseAuthConfigured()) return null;
 
-  if (pool) {
-    const creds = await getOrInitAdminCredentials(pool);
-    if ((creds.tokenVersion || 1) !== (payload.v || 1)) {
-      return null;
+  try {
+    const supabase = getSupabaseAnon();
+    let { data, error } = await supabase.auth.getUser(payload.at);
+
+    if ((error || !data?.user) && payload.rt) {
+      const refreshed = await supabase.auth.refreshSession({ refresh_token: payload.rt });
+      if (!refreshed.error && refreshed.data?.session?.user) {
+        data = { user: refreshed.data.session.user };
+        error = null;
+        if (res) {
+          const nextToken = createSessionToken({
+            accessToken: refreshed.data.session.access_token,
+            refreshToken: refreshed.data.session.refresh_token,
+            email: refreshed.data.session.user.email.toLowerCase()
+          });
+          setSessionCookie(req, res, nextToken);
+        }
+      }
     }
-    if (creds.email !== payload.email) {
-      return null;
-    }
+
+    if (error || !data?.user) return null;
+
+    const adminMeta = await isAuthorizedAdminUser(pool, data.user);
+    if (!adminMeta) return null;
+
+    return {
+      userId: data.user.id,
+      email: adminMeta.email,
+      adminMeta
+    };
+  } catch (e) {
+    return null;
   }
-
-  return payload;
 }
 
 // Recursively remove prototype pollution keys (__proto__, constructor, prototype)
@@ -462,7 +422,6 @@ export function sanitizeSettingsObject(settings, { isAdmin = false } = {}) {
   if (!settings || typeof settings !== 'object') return settings;
   const copy = { ...settings };
 
-  // Never expose password hashes or plaintext passwords
   if (!isAdmin) {
     delete copy.adminAccount;
   } else if (copy.adminAccount && typeof copy.adminAccount === 'object') {
@@ -500,7 +459,6 @@ export function sanitizeCollectionForResponse(key, data, { isAdmin = false } = {
     return data;
   }
 
-  // Unauthenticated public responses must not leak private/unpublished PII or internal logs
   if (key === 'members' && Array.isArray(data)) {
     return data
       .filter((m) => m && m.isPublished === true)

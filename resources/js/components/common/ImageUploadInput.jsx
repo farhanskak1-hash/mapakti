@@ -175,6 +175,42 @@ export const compressImageFile = (file, maxWidth = 1440, maxHeight = 960, qualit
   });
 };
 
+/**
+ * Uploads a compressed image DataURL to Supabase Storage via /api/upload.
+ * Falls back to local DataURL only when the server storage endpoint is offline/unconfigured.
+ */
+export async function uploadImageToStorage(dataUrl, { filename = 'image.jpg', folder = 'general' } = {}) {
+  try {
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({ dataUrl, filename, folder })
+    });
+
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data?.url) {
+      return { url: data.url, storage: 'supabase' };
+    }
+
+    if (res.status === 503 || data?.offline) {
+      return { url: dataUrl, storage: 'local' };
+    }
+
+    throw new Error(data?.message || `Gagal mengunggah gambar (HTTP ${res.status})`);
+  } catch (err) {
+    if (err instanceof TypeError) {
+      // Network offline / standalone Vite dev fallback
+      return { url: dataUrl, storage: 'local' };
+    }
+    throw err;
+  }
+}
+
 export const ImageUploadInput = ({
   value = '',
   onChange,
@@ -185,12 +221,14 @@ export const ImageUploadInput = ({
   maxWidth = 1440,
   maxHeight = 960,
   quality = 0.84,
-  isGroupPhoto = false
+  isGroupPhoto = false,
+  folder = 'general'
 }) => {
   const isBase64 = value && value.startsWith('data:image/');
+  const isSupabaseStorage = value && value.includes('/storage/v1/object/public/');
   const isHttpUrl = value && (value.startsWith('http://') || value.startsWith('https://'));
 
-  const [activeTab, setActiveTab] = useState(isHttpUrl ? 'url' : 'upload'); // 'upload' | 'url'
+  const [activeTab, setActiveTab] = useState(isHttpUrl && !isSupabaseStorage ? 'url' : 'upload'); // 'upload' | 'url'
   const [resolutionMode, setResolutionMode] = useState(isGroupPhoto || maxWidth >= 1200 ? 'hd' : 'standard'); // 'hd' | 'standard'
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingNote, setProcessingNote] = useState('');
@@ -212,7 +250,7 @@ export const ImageUploadInput = ({
     setProcessingNote(
       file.size > 2 * 1024 * 1024
         ? `Mengoptimasi foto resolusi tinggi (${originalMb} MB) ke kualitas Full HD hemat memori...`
-        : 'Memproses foto ke kualitas HD tajam...'
+        : 'Memproses foto & mengunggah ke Supabase Storage...'
     );
 
     try {
@@ -221,7 +259,14 @@ export const ImageUploadInput = ({
       const activeQuality = resolutionMode === 'hd' ? Math.min(Math.max(quality, 0.82), 0.86) : 0.78;
 
       const result = await compressImageFile(file, activeMaxWidth, activeMaxHeight, activeQuality);
-      const url = typeof result === 'string' ? result : result.dataUrl;
+      const compressedDataUrl = typeof result === 'string' ? result : result.dataUrl;
+
+      setProcessingNote('Mengunggah foto ke Supabase Storage...');
+      const uploaded = await uploadImageToStorage(compressedDataUrl, {
+        filename: file.name,
+        folder
+      });
+      const url = uploaded.url;
 
       const origSizeStr =
         file.size >= 1024 * 1024
@@ -230,7 +275,7 @@ export const ImageUploadInput = ({
 
       const compSizeStr = result.compressedBytes
         ? `${Math.round(result.compressedBytes / 1024)} KB`
-        : `${Math.round((url.length * 0.75) / 1024)} KB`;
+        : `${Math.round((compressedDataUrl.length * 0.75) / 1024)} KB`;
 
       setUploadStats({
         name: file.name,
@@ -238,7 +283,8 @@ export const ImageUploadInput = ({
         compressed: compSizeStr,
         width: result.width,
         height: result.height,
-        isHd: (result.width || 0) >= 1200
+        isHd: (result.width || 0) >= 1200,
+        storage: uploaded.storage
       });
 
       if (onChange) onChange(url);
@@ -283,7 +329,7 @@ export const ImageUploadInput = ({
             }`}
           >
             <Upload className="w-3 h-3 text-[#F5C400]" />
-            <span>Upload ke Database</span>
+            <span>Upload ke Storage</span>
           </button>
           <span className="text-slate-700">|</span>
           <button
@@ -391,10 +437,15 @@ export const ImageUploadInput = ({
                   )}
                   {isBase64 && !uploadStats && (
                     <span className="px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 text-[10px] font-bold flex items-center gap-1">
-                      <Database className="w-2.5 h-2.5" /> Database
+                      <Database className="w-2.5 h-2.5" /> Lokal
                     </span>
                   )}
-                  {isHttpUrl && (
+                  {isSupabaseStorage && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 text-[10px] font-bold flex items-center gap-1">
+                      <Database className="w-2.5 h-2.5" /> Supabase Storage
+                    </span>
+                  )}
+                  {isHttpUrl && !isSupabaseStorage && (
                     <span className="px-2 py-0.5 rounded bg-blue-950/80 text-blue-300 border border-blue-700/60 text-[10px] font-bold flex items-center gap-1">
                       <Globe className="w-2.5 h-2.5" /> Link Internet
                     </span>

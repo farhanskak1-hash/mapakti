@@ -1,35 +1,59 @@
 import { getPool } from './db.js';
+import { ensureSchema } from './_lib/repository.js';
+import {
+  getSupabaseAdmin,
+  getSupabaseAnon,
+  isSupabaseAdminConfigured,
+  isSupabaseAuthConfigured
+} from './_lib/supabase.js';
 import {
   applySecurityHeaders,
   checkLoginRateLimit,
   clearFailedLogins,
   clearSessionCookie,
   createSessionToken,
-  getAuthSecret,
+  getActiveAdminMeta,
   getClientIp,
-  getOrInitAdminCredentials,
-  hashPassword,
+  isAuthorizedAdminUser,
   isSameOriginMutation,
   recordFailedLogin,
-  saveAdminCredentials,
   setSessionCookie,
-  verifyAdminSession,
-  verifyPassword
+  verifyAdminSession
 } from './_lib/security.js';
 
-let authTablesReady = false;
-async function ensureAuthTable(pool) {
-  if (!pool || authTablesReady) return;
-  try {
-    await pool.execute(`
-      CREATE TABLE IF NOT EXISTS mapakti_collections (
-        collection_key VARCHAR(100) PRIMARY KEY,
-        data_json LONGTEXT NOT NULL,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
-    authTablesReady = true;
-  } catch (e) {}
+const DEFAULT_BOOTSTRAP_EMAIL = 'admin@mapakti.tegal';
+const DEFAULT_BOOTSTRAP_PASS = 'MAPAKTI17JULI';
+
+async function tryBootstrapFirstAdmin(pool, cleanEmail, cleanPass) {
+  if (!isSupabaseAdminConfigured()) return false;
+
+  const { rows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM public.admin_users');
+  if ((rows[0]?.cnt || 0) > 0) return false;
+
+  const expectedEmail = (process.env.ADMIN_EMAIL || DEFAULT_BOOTSTRAP_EMAIL).trim().toLowerCase();
+  const expectedPass = (process.env.ADMIN_PASSWORD || DEFAULT_BOOTSTRAP_PASS).trim();
+  if (cleanEmail !== expectedEmail || cleanPass !== expectedPass) return false;
+
+  const supabaseAdmin = getSupabaseAdmin();
+  const { data, error } = await supabaseAdmin.auth.admin.createUser({
+    email: expectedEmail,
+    password: expectedPass,
+    email_confirm: true,
+    app_metadata: { role: 'admin' }
+  });
+
+  if (error || !data?.user) {
+    return false;
+  }
+
+  await pool.query(
+    `INSERT INTO public.admin_users (id, email, is_custom, updated_at_label)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (id) DO NOTHING`,
+    [data.user.id, expectedEmail, Boolean(process.env.ADMIN_PASSWORD), 'Bawaan Sistem']
+  );
+
+  return true;
 }
 
 export default async function handler(req, res) {
@@ -43,27 +67,27 @@ export default async function handler(req, res) {
   if (process.env.DATABASE_URL) {
     try {
       pool = getPool();
-      await ensureAuthTable(pool);
+      await ensureSchema(pool);
     } catch (dbErr) {
       console.error('[Auth DB Error]', dbErr.message);
-      return res.status(503).json({ ok: false, message: 'Layanan autentikasi database sedang tidak tersedia.' });
+      return res.status(503).json({ ok: false, message: 'Layanan database Supabase sedang tidak tersedia.' });
     }
   }
 
   try {
     if (req.method === 'GET') {
-      const session = await verifyAdminSession(req, pool);
+      const session = await verifyAdminSession(req, pool, res);
       if (!session) {
         return res.status(200).json({ ok: true, authenticated: false });
       }
-      const creds = await getOrInitAdminCredentials(pool);
+      const meta = session.adminMeta || (await getActiveAdminMeta(pool));
       return res.status(200).json({
         ok: true,
         authenticated: true,
         adminAccount: {
-          email: creds.email,
-          isCustom: Boolean(creds.isCustom),
-          updatedAt: creds.updatedAt || 'Bawaan Sistem'
+          email: meta.email,
+          isCustom: Boolean(meta.isCustom),
+          updatedAt: meta.updatedAt || 'Bawaan Sistem'
         }
       });
     }
@@ -89,6 +113,15 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, authenticated: false });
       }
 
+      if (!isSupabaseAuthConfigured() || !pool) {
+        return res.status(503).json({
+          ok: false,
+          message: 'Supabase Auth dan DATABASE_URL belum dikonfigurasi pada server.'
+        });
+      }
+
+      const supabaseAnon = getSupabaseAnon();
+
       if (action === 'login') {
         const ip = getClientIp(req);
         const rate = checkLoginRateLimit(ip);
@@ -105,11 +138,22 @@ export default async function handler(req, res) {
           return res.status(400).json({ ok: false, message: 'Email dan kata sandi wajib diisi.' });
         }
 
-        const creds = await getOrInitAdminCredentials(pool);
-        const emailMatch = cleanEmail === creds.email;
-        const passMatch = verifyPassword(cleanPass, creds.salt, creds.passwordHash);
+        let authRes = await supabaseAnon.auth.signInWithPassword({
+          email: cleanEmail,
+          password: cleanPass
+        });
 
-        if (!emailMatch || !passMatch) {
+        if (authRes.error || !authRes.data?.session?.user) {
+          const bootstrapped = await tryBootstrapFirstAdmin(pool, cleanEmail, cleanPass);
+          if (bootstrapped) {
+            authRes = await supabaseAnon.auth.signInWithPassword({
+              email: cleanEmail,
+              password: cleanPass
+            });
+          }
+        }
+
+        if (authRes.error || !authRes.data?.session?.user) {
           recordFailedLogin(ip);
           return res.status(401).json({
             ok: false,
@@ -117,41 +161,56 @@ export default async function handler(req, res) {
           });
         }
 
+        const adminMeta = await isAuthorizedAdminUser(pool, authRes.data.session.user);
+        if (!adminMeta) {
+          recordFailedLogin(ip);
+          return res.status(403).json({
+            ok: false,
+            message: 'Akun ini tidak terdaftar sebagai administrator MAPAKTI.'
+          });
+        }
+
         clearFailedLogins(ip);
-        const secret = await getAuthSecret(pool);
-        const token = createSessionToken({ email: creds.email, v: creds.tokenVersion || 1 }, secret);
+        const token = createSessionToken({
+          accessToken: authRes.data.session.access_token,
+          refreshToken: authRes.data.session.refresh_token,
+          email: adminMeta.email
+        });
         setSessionCookie(req, res, token);
 
         return res.status(200).json({
           ok: true,
           authenticated: true,
           adminAccount: {
-            email: creds.email,
-            isCustom: Boolean(creds.isCustom),
-            updatedAt: creds.updatedAt || 'Bawaan Sistem'
+            email: adminMeta.email,
+            isCustom: Boolean(adminMeta.isCustom),
+            updatedAt: adminMeta.updatedAt || 'Bawaan Sistem'
           }
         });
       }
 
       if (action === 'change_credentials') {
-        if (!pool) {
-          return res.status(503).json({
-            ok: false,
-            message: 'Database server belum terkonfigurasi untuk menyimpan perubahan kredensial.'
-          });
-        }
-
-        const session = await verifyAdminSession(req, pool);
+        const session = await verifyAdminSession(req, pool, res);
         if (!session) {
           return res.status(401).json({ ok: false, message: 'Sesi administrator tidak valid atau telah berakhir.' });
+        }
+
+        if (!isSupabaseAdminConfigured()) {
+          return res.status(503).json({
+            ok: false,
+            message: 'SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi untuk memperbarui akun Supabase Auth.'
+          });
         }
 
         const currentPassword = String(body.currentPassword || '').trim();
         const newEmail = String(body.newEmail || '').trim().toLowerCase();
         const newPassword = String(body.newPassword || '').trim();
 
-        const creds = await getOrInitAdminCredentials(pool);
-        if (!verifyPassword(currentPassword, creds.salt, creds.passwordHash)) {
+        const verifyCurrent = await supabaseAnon.auth.signInWithPassword({
+          email: session.email,
+          password: currentPassword
+        });
+        if (verifyCurrent.error) {
           return res.status(400).json({ ok: false, message: 'Kata sandi saat ini yang Anda masukkan salah.' });
         }
 
@@ -167,6 +226,21 @@ export default async function handler(req, res) {
           return res.status(400).json({ ok: false, message: 'Kata sandi baru tidak boleh sama dengan kata sandi lama.' });
         }
 
+        const supabaseAdmin = getSupabaseAdmin();
+        const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(session.userId, {
+          email: newEmail,
+          password: newPassword,
+          email_confirm: true,
+          app_metadata: { role: 'admin' }
+        });
+
+        if (updateErr) {
+          return res.status(400).json({
+            ok: false,
+            message: updateErr.message || 'Gagal memperbarui kredensial pada Supabase Auth.'
+          });
+        }
+
         const nowFormatted = new Date().toLocaleString('id-ID', {
           day: '2-digit',
           month: '2-digit',
@@ -175,50 +249,35 @@ export default async function handler(req, res) {
           minute: '2-digit'
         });
 
-        const { salt, hash } = hashPassword(newPassword);
-        const nextCreds = {
-          email: newEmail,
-          salt,
-          passwordHash: hash,
-          tokenVersion: (creds.tokenVersion || 1) + 1,
-          isCustom: true,
-          updatedAt: nowFormatted
-        };
-
-        await saveAdminCredentials(pool, nextCreds);
-
-        // Keep non-secret metadata synced in settings row without storing password
-        const [settingsRows] = await pool.execute(
-          'SELECT data_json FROM mapakti_collections WHERE collection_key = ?',
-          ['settings']
+        await pool.query(
+          `INSERT INTO public.admin_users (id, email, is_custom, updated_at_label, updated_at)
+           VALUES ($1, $2, TRUE, $3, NOW())
+           ON CONFLICT (id) DO UPDATE SET
+             email = EXCLUDED.email,
+             is_custom = TRUE,
+             updated_at_label = EXCLUDED.updated_at_label,
+             updated_at = NOW()`,
+          [session.userId, newEmail, nowFormatted]
         );
-        if (settingsRows.length > 0) {
-          try {
-            const currentSettings = JSON.parse(settingsRows[0].data_json);
-            const cleaned = {
-              ...currentSettings,
-              adminAccount: {
-                email: newEmail,
-                isCustom: true,
-                updatedAt: nowFormatted
-              }
-            };
-            await pool.execute(
-              'UPDATE mapakti_collections SET data_json = ?, updated_at = CURRENT_TIMESTAMP WHERE collection_key = ?',
-              [JSON.stringify(cleaned), 'settings']
-            );
-          } catch (e) {}
-        }
 
-        const secret = await getAuthSecret(pool);
-        const freshToken = createSessionToken({ email: nextCreds.email, v: nextCreds.tokenVersion }, secret);
-        setSessionCookie(req, res, freshToken);
+        const freshSignIn = await supabaseAnon.auth.signInWithPassword({
+          email: newEmail,
+          password: newPassword
+        });
+        if (!freshSignIn.error && freshSignIn.data?.session) {
+          const freshToken = createSessionToken({
+            accessToken: freshSignIn.data.session.access_token,
+            refreshToken: freshSignIn.data.session.refresh_token,
+            email: newEmail
+          });
+          setSessionCookie(req, res, freshToken);
+        }
 
         return res.status(200).json({
           ok: true,
           authenticated: true,
           adminAccount: {
-            email: nextCreds.email,
+            email: newEmail,
             isCustom: true,
             updatedAt: nowFormatted
           }

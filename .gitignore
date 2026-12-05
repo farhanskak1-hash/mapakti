@@ -66,5 +66,6 @@ boost.json
 # Local Database & Exports
 *.sqlite*
 *.sql
+!supabase/schema.sql
 *.xlsx
 *.csv
