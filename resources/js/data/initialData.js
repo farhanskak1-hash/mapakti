@@ -159,6 +159,8 @@ export const initialSiteSettings = {
   metaTitle: 'MAPAKTI UPS Tegal — Mahasiswa Pencinta Alam Universitas Pancasakti Tegal',
   metaDescription: 'Website Resmi MAPAKTI Universitas Pancasakti Tegal. Pusat dokumentasi petualangan alam bebas, kegiatan konservasi, info DIKLATSAR, dan pendaftaran anggota baru.',
   metaKeywords: 'MAPAKTI, Mahasiswa Pencinta Alam, UPS Tegal, Diklatsar, Ekspedisi Gunung Slamet, Hutan Gunung, Rock Climbing, Konservasi Sumber Daya Alam, Tegal',
+  achievementsSubtitle: 'Daftar raihan kejuaraan kompetisi rock climbing, navigasi darat rimba, dan penghargaan konservasi lingkungan MAPAKTI.',
+  achievementsAdminSubtitle: 'Data torehan prestasi kejuaraan alam bebas, lomba panjat dinding, dan penghargaan konservasi.',
 
   // Metadata Akun Administrator (kredensial sandi disimpan & diverifikasi hanya di server)
   adminAccount: {

@@ -1,12 +1,52 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useData } from '../../context/DataContext';
 import { ImageUploadInput } from '../common/ImageUploadInput';
-import { Trophy, Plus, Edit2, Trash2, X, Award } from 'lucide-react';
+import { Trophy, Plus, Edit2, Trash2, X, Save } from 'lucide-react';
+
+const DEFAULT_SUBTITLE =
+  'Daftar raihan kejuaraan kompetisi rock climbing, navigasi darat rimba, dan penghargaan konservasi lingkungan MAPAKTI.';
+const DEFAULT_ADMIN_SUBTITLE =
+  'Data torehan prestasi kejuaraan alam bebas, lomba panjat dinding, dan penghargaan konservasi.';
 
 export const AdminAchievements = () => {
-  const { achievements, setAchievements, addAuditLog, addToast } = useData();
+  const { achievements, setAchievements, settings, updateSettings, addAuditLog, addToast } = useData();
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+
+  const isSubtitleDirtyRef = useRef(false);
+  const [bannerSubtitle, setBannerSubtitle] = useState(
+    settings?.achievementsSubtitle || DEFAULT_SUBTITLE
+  );
+  const [adminSubtitle, setAdminSubtitle] = useState(
+    settings?.achievementsAdminSubtitle || DEFAULT_ADMIN_SUBTITLE
+  );
+
+  useEffect(() => {
+    if (!isSubtitleDirtyRef.current) {
+      setBannerSubtitle(settings?.achievementsSubtitle || DEFAULT_SUBTITLE);
+      setAdminSubtitle(settings?.achievementsAdminSubtitle || DEFAULT_ADMIN_SUBTITLE);
+    }
+  }, [settings?.achievementsSubtitle, settings?.achievementsAdminSubtitle]);
+
+  const handleSaveSubtitle = (e) => {
+    e.preventDefault();
+    const cleanedBanner = bannerSubtitle.trim() || DEFAULT_SUBTITLE;
+    const cleanedAdmin = adminSubtitle.trim() || DEFAULT_ADMIN_SUBTITLE;
+    isSubtitleDirtyRef.current = false;
+    setBannerSubtitle(cleanedBanner);
+    setAdminSubtitle(cleanedAdmin);
+    updateSettings((prev) => ({
+      ...prev,
+      achievementsSubtitle: cleanedBanner,
+      achievementsAdminSubtitle: cleanedAdmin
+    }));
+    addAuditLog('UPDATE', 'Prestasi', 'Memperbarui teks deskripsi di bawah judul halaman & panel Prestasi');
+    addToast({
+      type: 'success',
+      title: 'Teks Deskripsi Disimpan',
+      message: 'Tulisan di bawah judul halaman & panel admin Prestasi berhasil diperbarui.'
+    });
+  };
 
   const [formData, setFormData] = useState({
     title: '',
@@ -72,7 +112,7 @@ export const AdminAchievements = () => {
             Pengelolaan Rekor Prestasi & Penghargaan
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Data torehan prestasi kejuaraan alam bebas, lomba panjat dinding, dan penghargaan konservasi.
+            {settings?.achievementsAdminSubtitle || DEFAULT_ADMIN_SUBTITLE}
           </p>
         </div>
 
@@ -84,6 +124,67 @@ export const AdminAchievements = () => {
           <span>Tambah Prestasi Baru</span>
         </button>
       </div>
+
+      {/* Edit Tulisan di Bawah Judul Banner & Panel Admin */}
+      <form
+        onSubmit={handleSaveSubtitle}
+        className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+            Edit Tulisan di Bawah Judul Prestasi
+          </span>
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl bg-[#102A56] hover:bg-[#163872] border border-[#F5C400]/40 text-[#F5C400] font-bold text-xs flex items-center gap-1.5 self-start sm:self-auto transition-colors"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Simpan Teks</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="achievements-subtitle-input"
+              className="block text-[11px] font-semibold text-slate-400"
+            >
+              Tulisan di Halaman Publik
+            </label>
+            <textarea
+              id="achievements-subtitle-input"
+              rows={2}
+              required
+              value={bannerSubtitle}
+              onChange={(e) => {
+                isSubtitleDirtyRef.current = true;
+                setBannerSubtitle(e.target.value);
+              }}
+              placeholder={DEFAULT_SUBTITLE}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#F5C400]"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="achievements-admin-subtitle-input"
+              className="block text-[11px] font-semibold text-slate-400"
+            >
+              Tulisan di Panel Admin
+            </label>
+            <textarea
+              id="achievements-admin-subtitle-input"
+              rows={2}
+              required
+              value={adminSubtitle}
+              onChange={(e) => {
+                isSubtitleDirtyRef.current = true;
+                setAdminSubtitle(e.target.value);
+              }}
+              placeholder={DEFAULT_ADMIN_SUBTITLE}
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#F5C400]"
+            />
+          </div>
+        </div>
+      </form>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {achievements.map((ach) => (

@@ -3,7 +3,10 @@ import { useData } from '../../context/DataContext';
 import { Trophy, Award, Calendar, User, Sparkles } from 'lucide-react';
 
 export const AchievementsSection = () => {
-  const { achievements } = useData();
+  const { achievements, settings } = useData();
+  const subtitle =
+    settings?.achievementsSubtitle ||
+    'Daftar raihan kejuaraan kompetisi rock climbing, navigasi darat rimba, dan penghargaan konservasi lingkungan MAPAKTI.';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-12">
@@ -17,7 +20,7 @@ export const AchievementsSection = () => {
             Rekor Prestasi & Penghargaan
           </h1>
           <p className="text-sm sm:text-base text-slate-200">
-            Daftar raihan kejuaraan kompetisi rock climbing, navigasi darat rimba, dan penghargaan konservasi lingkungan MAPAKTI.
+            {subtitle}
           </p>
         </div>
       </div>
