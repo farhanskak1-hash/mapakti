@@ -1,58 +1,92 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
-
 <p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
+  <img src="public/images/logo-mapakti.png" width="120" alt="Logo MAPAKTI">
 </p>
 
-## About Laravel
+<h1 align="center">MAPAKTI — Universitas Pancasakti Tegal</h1>
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+<p align="center">
+  Website resmi <strong>Mahasiswa Pencinta Alam Universitas Pancasakti Tegal (MAPAKTI)</strong>.<br>
+  <a href="https://mapakti.site">mapakti.site</a>
+</p>
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+<p align="center">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white" alt="Vite 6">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS 3">
+  <img src="https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white" alt="Laravel 13">
+  <img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?logo=supabase&logoColor=white" alt="Supabase">
+  <img src="https://img.shields.io/badge/Deploy-Vercel-000000?logo=vercel&logoColor=white" alt="Vercel">
+</p>
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Tentang Proyek
 
-## Learning Laravel
+Aplikasi web dan portal informasi resmi **MAPAKTI Universitas Pancasakti Tegal** untuk menampilkan profil organisasi, warta kegiatan, divisi, informasi Diklatsar, keanggotaan, pendaftaran calon anggota, serta panel admin untuk pengelolaan konten.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## Fitur Utama
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+- **Halaman Publik**: Beranda, Profil Organisasi, Kepengurusan & Keanggotaan, Divisi, Program Kerja, Kegiatan, Berita, Prestasi, Diklatsar, Galeri, Kontak, Pencarian Global, dan Formulir Pendaftaran Anggota.
+- **Panel Admin**: Manajemen seluruh konten publik (beranda, profil, periode, anggota, pendaftar, divisi, program kerja, kegiatan, berita, prestasi, diklatsar, galeri, kontak, menu navigasi), pengaturan situs, reset password, dan audit log.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+## Arsitektur & Stack
 
-## Agentic Development
+| Lapisan | Teknologi |
+| --- | --- |
+| Frontend | React 19, Vite 6, Tailwind CSS 3, Lucide Icons, SheetJS (`xlsx`) |
+| API (Produksi / Vercel) | Vercel Serverless Functions (`api/auth.js`, `api/data.js`, `api/db.js`, `api/upload.js`) |
+| Backend Lokal (Opsional) | Laravel 13 (PHP `^8.3`) |
+| Database & Storage | Supabase PostgreSQL (`pg`) & Supabase Storage (`mapakti-media`) |
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Menjalankan Secara Lokal
+
+### 1. Konfigurasi Environment & Database
+
+1. Salin `.env.example` menjadi `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Isi variabel Supabase dan autentikasi pada `.env` (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `AUTH_SECRET`, serta kredensial admin awal).
+3. Jalankan skema database di `supabase/schema.sql` melalui SQL Editor Supabase.
+
+### 2. Mode Frontend / SPA (Vite)
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+npm install
+npm run dev
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Untuk build produksi SPA (`dist/`):
 
-## Contributing
+```bash
+npm run build:vercel
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### 3. Mode Laravel Lengkap (Opsional)
 
-## Code of Conduct
+Membutuhkan PHP `^8.3` dan Composer:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```bash
+composer setup
+composer dev
+```
 
-## Security Vulnerabilities
+## Deployment (Vercel)
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Konfigurasi deploy didefinisikan di `vercel.json`:
+- **Build Command**: `npm run build:vercel`
+- **Output Directory**: `dist`
+- **API Functions**: `/api/*` diteruskan ke Serverless Functions di folder `api/`
+- **Domain Redirect**: seluruh akses `*.vercel.app` diarahkan permanen (`308`) ke `https://mapakti.site`
 
-## License
+Pastikan seluruh environment variable dari `.env.example` sudah ditambahkan di **Vercel Project Settings → Environment Variables**.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Struktur Direktori Ringkas
+
+```text
+├── api/                 # Serverless API endpoints untuk Vercel
+├── app/ & routes/       # Backend Laravel (opsional untuk server PHP/lokal)
+├── public/images/       # Aset publik termasuk logo MAPAKTI
+├── resources/js/        # Kode sumber React (public, admin, context, utils)
+├── supabase/schema.sql  # Skema PostgreSQL Supabase
+├── vercel.json          # Konfigurasi build, headers, rewrites, dan redirect Vercel
+└── vite.config.js       # Konfigurasi Vite (mode SPA & Laravel)
+```
