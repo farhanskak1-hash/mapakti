@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { checkBotId } from 'botid/server';
 import { getSupabaseAnon, isSupabaseAuthConfigured } from './supabase.js';
 
 export const ALLOWED_COLLECTION_KEYS = new Set([
@@ -116,7 +117,7 @@ export function applySecurityHeaders(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Accept, Cache-Control, Pragma, X-Requested-With'
+    'Content-Type, Accept, Cache-Control, Pragma, X-Requested-With, x-is-human, x-path, x-method'
   );
 }
 
@@ -478,4 +479,36 @@ export function sanitizeCollectionForResponse(key, data, { isAdmin = false } = {
   }
 
   return data;
+}
+
+/**
+ * Verify request via Vercel BotID on protected mutation endpoints.
+ * Skips only in non-Vercel production environments lacking Vercel request context.
+ */
+export async function verifyBotRequest(req) {
+  const hasVercelContext = Boolean(globalThis[Symbol.for('@vercel/request-context')]?.get?.());
+  if (process.env.NODE_ENV === 'production' && !hasVercelContext && !process.env.VERCEL) {
+    return { allowed: true, bypassed: true };
+  }
+
+  try {
+    const verification = await checkBotId({
+      advancedOptions: { headers: req.headers }
+    });
+    if (verification.isBot) {
+      return {
+        allowed: false,
+        status: 403,
+        message: 'Akses ditolak: Aktivitas bot terdeteksi.'
+      };
+    }
+    return { allowed: true, verification };
+  } catch (err) {
+    console.error('[BotID Error]', err?.message || err);
+    return {
+      allowed: false,
+      status: 503,
+      message: 'Verifikasi keamanan BotID gagal dijalankan.'
+    };
+  }
 }

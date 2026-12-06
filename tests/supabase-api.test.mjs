@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import {
   createSessionToken,
   verifySessionToken,
-  sanitizeCollectionForResponse
+  sanitizeCollectionForResponse,
+  verifyBotRequest
 } from '../api/_lib/security.js';
 import {
   upsertMultipleCollections,
@@ -165,4 +166,29 @@ test('mapAivenRowsToPayload strips secrets, maps legacy proker, and extracts adm
   assert.equal(payload.programs.length, 1);
   assert.equal(payload.members.length, 1);
   assert.equal(payload._admin_credentials, undefined);
+});
+
+test('verifyBotRequest bypasses in non-production and fails closed on misconfigured Vercel production', async () => {
+  const devRes = await verifyBotRequest({ headers: {} });
+  assert.equal(devRes.allowed, true);
+  assert.equal(devRes.verification?.bypassed, true);
+
+  const prevEnv = process.env.NODE_ENV;
+  const prevVercel = process.env.VERCEL;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.VERCEL;
+    const nonVercelRes = await verifyBotRequest({ headers: {} });
+    assert.equal(nonVercelRes.allowed, true);
+    assert.equal(nonVercelRes.bypassed, true);
+
+    process.env.VERCEL = '1';
+    const failClosedRes = await verifyBotRequest({ headers: {} });
+    assert.equal(failClosedRes.allowed, false);
+    assert.equal(failClosedRes.status, 503);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
 });

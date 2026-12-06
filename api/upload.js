@@ -9,7 +9,8 @@ import {
 import {
   applySecurityHeaders,
   isSameOriginMutation,
-  verifyAdminSession
+  verifyAdminSession,
+  verifyBotRequest
 } from './_lib/security.js';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -67,6 +68,11 @@ export default async function handler(req, res) {
 
   if (!isSameOriginMutation(req)) {
     return res.status(403).json({ ok: false, message: 'Forbidden cross-origin request' });
+  }
+
+  const botCheck = await verifyBotRequest(req);
+  if (!botCheck.allowed) {
+    return res.status(botCheck.status).json({ ok: false, message: botCheck.message });
   }
 
   if (!isSupabaseAdminConfigured() || !process.env.DATABASE_URL) {

@@ -18,7 +18,8 @@ import {
   isSameOriginMutation,
   recordFailedLogin,
   setSessionCookie,
-  verifyAdminSession
+  verifyAdminSession,
+  verifyBotRequest
 } from './_lib/security.js';
 
 const DEFAULT_BOOTSTRAP_EMAIL = 'admin@mapakti.tegal';
@@ -95,6 +96,11 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       if (!isSameOriginMutation(req)) {
         return res.status(403).json({ ok: false, message: 'Forbidden cross-origin request' });
+      }
+
+      const botCheck = await verifyBotRequest(req);
+      if (!botCheck.allowed) {
+        return res.status(botCheck.status).json({ ok: false, message: botCheck.message });
       }
 
       let body = req.body;
